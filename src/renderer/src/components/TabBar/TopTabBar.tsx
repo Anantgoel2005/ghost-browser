@@ -196,7 +196,7 @@ export default function TopTabBar() {
             lineHeight: 1
           }}
         >
-          ghost <span style={{ fontWeight: 400, color: 'var(--color-accent)' }}>browser</span>
+          GHOST <span className="browser-brand-edition">NEXUS</span>
         </span>
       </div>
       {/* Vertical Separator for spacing/aesthetic gap */}

@@ -63,6 +63,12 @@ export default function AddressBar() {
     const query = value.trim()
     if (!query)
       return [
+        ...state.history.slice(0, 4).map((item) => ({
+          key: `v-${item.visitedAt}`,
+          type: 'history' as const,
+          title: item.title || item.url,
+          url: item.url
+        })),
         ...state.recentlyClosed.slice(0, 4).map((item) => ({
           key: `h-${item.id}-${item.closedAt}`,
           type: 'history' as const,
@@ -95,20 +101,20 @@ export default function AddressBar() {
       title: `Search for “${query}”`,
       url: query
     })
-    state.recentlyClosed.forEach((item) => {
+    ;[...state.history, ...state.recentlyClosed].forEach((item) => {
       if (
         items.length < 8 &&
         (item.title.toLowerCase().includes(q) || item.url.toLowerCase().includes(q))
       )
         items.push({
-          key: `h-${item.id}-${item.closedAt}`,
+          key: `h-${'visitedAt' in item ? item.visitedAt : `${item.id}-${item.closedAt}`}`,
           type: 'history',
           title: item.title || item.url,
           url: item.url
         })
     })
     return items
-  }, [state.activeTabId, state.recentlyClosed, state.tabs, value])
+  }, [state.activeTabId, state.history, state.recentlyClosed, state.tabs, value])
 
   const activate = (item: Suggestion): void => {
     if (item.type === 'switch' && item.tabId) switchTab(item.tabId)

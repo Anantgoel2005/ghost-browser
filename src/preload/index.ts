@@ -15,6 +15,14 @@ const api = {
   goForward: (id: string): void => ipcRenderer.send('tab:forward', id),
   reload: (id: string): void => ipcRenderer.send('tab:reload', id),
   stop: (id: string): void => ipcRenderer.send('tab:stop', id),
+  hardReload: (id: string): void => ipcRenderer.send('tab:hard-reload', id),
+  findInPage: (id: string, text: string, forward = true, findNext = false): void =>
+    ipcRenderer.send('tab:find', id, text, forward, findNext),
+  stopFindInPage: (id: string, action = 'clearSelection'): void =>
+    ipcRenderer.send('tab:stop-find', id, action),
+  setZoom: (id: string, percent: number): void => ipcRenderer.send('tab:set-zoom', id, percent),
+  printPage: (id: string): void => ipcRenderer.send('tab:print', id),
+  savePage: (id: string): void => ipcRenderer.send('tab:save-page', id),
   muteTab: (id: string): void => ipcRenderer.send('tab:mute', id),
   unmuteTab: (id: string): void => ipcRenderer.send('tab:unmute', id),
   pinTab: (id: string): void => ipcRenderer.send('tab:pin', id),
@@ -51,6 +59,18 @@ const api = {
   onFocusAddress: (callback: () => void): void => {
     ipcRenderer.removeAllListeners('address:focus')
     ipcRenderer.on('address:focus', callback)
+  },
+  onFindOpen: (callback: () => void): void => {
+    ipcRenderer.removeAllListeners('find:open')
+    ipcRenderer.on('find:open', callback)
+  },
+  onFindResult: (callback: (_result: unknown) => void): void => {
+    ipcRenderer.removeAllListeners('find:result')
+    ipcRenderer.on('find:result', (_event, result) => callback(result))
+  },
+  onZoomChanged: (callback: (_percent: number) => void): void => {
+    ipcRenderer.removeAllListeners('zoom:changed')
+    ipcRenderer.on('zoom:changed', (_event, percent) => callback(percent))
   },
 
   // Window controls
@@ -119,6 +139,7 @@ const api = {
   darkroomGetConfig: (): Promise<any> => ipcRenderer.invoke('darkroom:get-config'),
   darkroomStart: (): Promise<any> => ipcRenderer.invoke('darkroom:start'),
   darkroomStop: (): Promise<boolean> => ipcRenderer.invoke('darkroom:stop'),
+  darkroomFocusUI: (): void => ipcRenderer.send('darkroom:focus-ui'),
   onDarkroomTorStatus: (cb: (_data: any) => void): void => {
     ipcRenderer.removeAllListeners('darkroom:tor-status')
     ipcRenderer.on('darkroom:tor-status', (_e, data) => cb(data))

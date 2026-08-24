@@ -1,6 +1,5 @@
 import { useState, useRef, useEffect } from 'react'
 import { useBrowser } from '../../context/BrowserContext'
-import cyberEyeImg from '../../assets/cyber_eye.jpg'
 import { trapFocus } from '../../utils/focusTrap'
 
 // ── Pixel-art style minimal shortcut icons ──
@@ -298,21 +297,12 @@ export default function TabArea() {
     activeTab.url === 'about:blank' ||
     activeTab.url === ''
 
-  const isLightTheme =
-    state.uiSettings?.theme === 'light' ||
-    (state.uiSettings?.theme === 'system' &&
-      window.matchMedia &&
-      !window.matchMedia('(prefers-color-scheme: dark)').matches)
-
   if (hasTabs && !isNewTab) {
     return <div className="flex-1" style={{ background: 'transparent' }} />
   }
 
   return (
-    <div
-      className="flex-1 flex items-center justify-center animate-fade-in relative"
-      style={{ background: 'var(--color-bg-primary)' }}
-    >
+    <div className="newtab-surface flex-1 flex items-center justify-center animate-fade-in relative">
       {/* Top Left Logo (GHOST PROJECTS) */}
       <div className="absolute top-6 left-8 flex items-center gap-2.5 select-none opacity-80 hover:opacity-100 transition-opacity duration-200">
         <GhostProjectsLogo />
@@ -342,32 +332,20 @@ export default function TabArea() {
           </span>
         </div>
       </div>
-      <div className="newtab-content flex flex-col items-center gap-8" style={{ maxWidth: 660 }}>
-        {/* Ghost Eye Logo */}
-        <div
-          style={{
-            width: 440,
-            height: 275,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center'
-          }}
-        >
-          {/* Cybernetic Eye Image */}
-          <img
-            src={cyberEyeImg}
-            alt="Ghost Cyber Eye"
-            style={{
-              width: '100%',
-              height: 'auto',
-              mixBlendMode: isLightTheme ? 'multiply' : 'screen', // Blends black/white background perfectly
-              filter: isLightTheme
-                ? 'invert(1) hue-rotate(180deg) contrast(1.15) brightness(1.02)'
-                : 'none',
-              userSelect: 'none',
-              opacity: isLightTheme ? 0.65 : 0.35 // Crisp visibility in light theme, subtle watermark in dark theme
-            }}
-          />
+      <div className="newtab-content flex flex-col items-center gap-8" style={{ maxWidth: 720 }}>
+        <div className="nexus-hero" aria-label="Ghost Nexus private workspace">
+          <div className="nexus-orbit" aria-hidden="true">
+            <span className="nexus-orbit-ring nexus-orbit-ring-a" />
+            <span className="nexus-orbit-ring nexus-orbit-ring-b" />
+            <span className="nexus-orbit-core">
+              <GhostProjectsLogo />
+            </span>
+          </div>
+          <div className="nexus-kicker">
+            <span className="nexus-status-dot" /> PRIVATE WORKSPACE ONLINE
+          </div>
+          <h1>Move through the web unseen.</h1>
+          <p>A focused, private command center built around your browsing flow.</p>
         </div>
 
         {/* Search Bar */}

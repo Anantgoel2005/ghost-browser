@@ -30,6 +30,13 @@ export interface Shortcut {
   color: string
 }
 
+export interface HistoryEntry {
+  url: string
+  title: string
+  favicon?: string
+  visitedAt: number
+}
+
 export interface SidebarSection {
   id: string
   title: string
@@ -52,6 +59,8 @@ export interface PerformanceMetrics {
 export interface CommandAction {
   id: string
   label: string
+  description?: string
+  keywords?: string[]
   shortcut?: string
   icon?: string
   action: () => void
@@ -131,6 +140,12 @@ export interface BrowserState {
   uiSettings: UISettings
   performanceMetrics: PerformanceMetrics
   shortcuts: Shortcut[]
+  findOpen: boolean
+  findQuery: string
+  findMatches: number
+  findActiveMatch: number
+  zoomPercent: number
+  history: HistoryEntry[]
 }
 
 export type BrowserAction =
@@ -150,11 +165,13 @@ export type BrowserAction =
   | { type: 'SET_SIDEBAR_WIDTH'; payload: number }
   | { type: 'SET_SPLIT_VIEW'; payload: { mode: SplitViewMode; tabId: string | null } }
   | { type: 'TOGGLE_COMMAND_PALETTE' }
+  | { type: 'SET_COMMAND_PALETTE'; payload: boolean }
   | { type: 'SET_LOADING'; payload: boolean }
   | { type: 'HIDE_SPLASH' }
   | { type: 'SET_TAB_SEARCH'; payload: string }
   | { type: 'TOGGLE_TAB_SEARCH' }
   | { type: 'TOGGLE_SETTINGS' }
+  | { type: 'SET_SETTINGS_OPEN'; payload: boolean }
   | { type: 'SET_SETTINGS_TAB'; payload: SettingsTab }
   | { type: 'TOGGLE_DARK_ROOM' }
   | { type: 'SET_GHOSTSTACK_STATUS'; payload: GhostStackStatus }
@@ -163,6 +180,12 @@ export type BrowserAction =
   | { type: 'ADD_SHORTCUT'; payload: Shortcut }
   | { type: 'REMOVE_SHORTCUT'; payload: string }
   | { type: 'SET_SHORTCUTS'; payload: Shortcut[] }
+  | { type: 'SET_FIND_OPEN'; payload: boolean }
+  | { type: 'SET_FIND_QUERY'; payload: string }
+  | { type: 'SET_FIND_RESULT'; payload: { matches: number; activeMatch: number } }
+  | { type: 'SET_ZOOM'; payload: number }
+  | { type: 'ADD_HISTORY'; payload: HistoryEntry }
+  | { type: 'CLEAR_HISTORY' }
 
 export interface GhostAPI {
   createTab: (url: string) => Promise<string>
@@ -176,6 +199,15 @@ export interface GhostAPI {
   goForward: (id: string) => void
   reload: (id: string) => void
   stop: (id: string) => void
+  hardReload: (id: string) => void
+  findInPage: (id: string, text: string, forward?: boolean, findNext?: boolean) => void
+  stopFindInPage: (
+    id: string,
+    action?: 'clearSelection' | 'keepSelection' | 'activateSelection'
+  ) => void
+  setZoom: (id: string, percent: number) => void
+  printPage: (id: string) => void
+  savePage: (id: string) => void
   muteTab: (id: string) => void
   unmuteTab: (id: string) => void
   pinTab: (id: string) => void
@@ -188,6 +220,9 @@ export interface GhostAPI {
   onTabClosed: (callback: (id: string) => void) => void
   onTabsState?: (callback: (state: { tabs: Tab[]; activeTabId: string | null }) => void) => void
   onFocusAddress?: (callback: () => void) => void
+  onFindOpen?: (callback: () => void) => void
+  onFindResult?: (callback: (result: { matches: number; activeMatch: number }) => void) => void
+  onZoomChanged?: (callback: (percent: number) => void) => void
   minimizeWindow: () => void
   maximizeWindow: () => void
   closeWindow: () => void
@@ -223,6 +258,7 @@ export interface GhostAPI {
   darkroomGetConfig: () => Promise<{ onionAddr: string; torStatus: string; torFound: boolean }>
   darkroomStart: () => Promise<{ ok: boolean; port?: number; error?: string }>
   darkroomStop: () => Promise<boolean>
+  darkroomFocusUI: () => void
   onDarkroomTorStatus: (cb: (data: { status: string; progress: number | null }) => void) => void
   showKebabMenu: (currentTheme: string) => void
   onMenuAction: (callback: (action: string) => void) => void

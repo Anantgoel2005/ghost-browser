@@ -1,7 +1,15 @@
-import { useEffect, useRef, useState, useCallback } from 'react'
+import { memo, useEffect, useRef, useState, useCallback } from 'react'
 // @ts-ignore — tweetnacl is a CJS/UMD bundle, types via @types/tweetnacl if added
 import nacl from 'tweetnacl'
 import { trapFocus } from '../../utils/focusTrap'
+import {
+  listRooms,
+  loadRoomMessages,
+  pruneExpiredMessages,
+  saveMessage,
+  saveRoom,
+  type StoredRoom
+} from './DarkRoomStore'
 
 // ── Tiny nacl helpers ────────────────────────────────────────────────────────
 const enc = new TextEncoder()
@@ -82,12 +90,14 @@ function fmtTime(ts: number) {
 type Phase = 'setup-onion' | 'connecting-tor' | 'lobby' | 'chat'
 
 interface ChatMessage {
+  id: string
   handle: string
   text: string | null
   ts: number
   own: boolean
   isSystem?: boolean
   attachment?: ChatAttachment
+  delivery?: 'pending' | 'sent'
 }
 
 interface ChatAttachment {
@@ -98,12 +108,16 @@ interface ChatAttachment {
 
 interface WireMessage {
   v: 1
+  id: string
   text: string
   attachment?: ChatAttachment
 }
 
 const MAX_IMAGE_BYTES = 1_500_000
 const MAX_ENCRYPTED_PAYLOAD_CHARS = 2_800_000
+const RECONNECT_DELAYS = [1_000, 2_000, 4_000, 8_000, 15_000, 30_000]
+const HEARTBEAT_INTERVAL = 25_000
+const currentTimestamp = () => Date.now()
 
 function validateAttachment(value: unknown): ChatAttachment | undefined {
   if (!value || typeof value !== 'object') return undefined
@@ -135,6 +149,67 @@ interface DarkRoomPanelProps {
   onClose: () => void
 }
 
+const MessageHistory = memo(function MessageHistory({ messages }: { messages: ChatMessage[] }) {
+  return (
+    <>
+      {messages.map((m) => (
+        <div key={m.id} style={m.isSystem ? S.sysMsg : m.own ? S.ownMsg : S.otherMsg}>
+          {!m.isSystem && (
+            <div style={S.msgHeader}>
+              <span
+                style={{
+                  color: m.own ? 'var(--color-accent)' : 'var(--color-text-secondary)',
+                  fontSize: 11
+                }}
+              >
+                {m.handle}
+              </span>
+              <span style={{ fontSize: 10, color: 'var(--color-text-muted)' }}>
+                {fmtTime(m.ts)}
+                {m.own && m.delivery === 'pending' ? ' · queued' : ''}
+              </span>
+            </div>
+          )}
+          <div style={m.isSystem ? {} : S.msgBody}>
+            {m.text === null ? (
+              <span
+                style={{
+                  color: 'var(--color-error, #ff4466)',
+                  fontStyle: 'italic',
+                  fontSize: 12
+                }}
+              >
+                [decryption failed]
+              </span>
+            ) : m.attachment?.type === 'image' ? (
+              <figure className="darkroom-attachment">
+                <img src={m.attachment.url} alt={m.attachment.name || 'Shared image'} />
+                <figcaption>{m.attachment.name || 'Encrypted image'}</figcaption>
+              </figure>
+            ) : m.attachment?.type === 'link' ? (
+              <a
+                className="darkroom-link-card"
+                href={m.attachment.url}
+                target="_blank"
+                rel="noreferrer"
+                onClick={(event) => {
+                  event.preventDefault()
+                  window.api.createTab(m.attachment!.url)
+                }}
+              >
+                <span>Shared link</span>
+                <strong>{m.attachment.url}</strong>
+              </a>
+            ) : (
+              m.text
+            )}
+          </div>
+        </div>
+      ))}
+    </>
+  )
+})
+
 // ── Component ─────────────────────────────────────────────────────────────────
 export default function DarkRoomPanel({ onClose }: DarkRoomPanelProps) {
   const [phase, setPhase] = useState<Phase>('connecting-tor')
@@ -159,6 +234,10 @@ export default function DarkRoomPanel({ onClose }: DarkRoomPanelProps) {
   const [joining, setJoining] = useState(false)
   const [dragActive, setDragActive] = useState(false)
   const [dropError, setDropError] = useState('')
+  const [savedRooms, setSavedRooms] = useState<StoredRoom[]>([])
+  const [connectionState, setConnectionState] = useState<
+    'offline' | 'connecting' | 'connected' | 'reconnecting'
+  >('offline')
   const [closing, setClosing] = useState(false)
   const requestClose = useCallback(() => {
     if (closing) return
@@ -169,9 +248,34 @@ export default function DarkRoomPanel({ onClose }: DarkRoomPanelProps) {
   const wsRef = useRef<WebSocket | null>(null)
   const roomKeyRef = useRef<Uint8Array | null>(null)
   const msgEndRef = useRef<HTMLDivElement>(null)
+  const composerRef = useRef<HTMLInputElement>(null)
+  const composerFocusLockedRef = useRef(false)
   const panelRef = useRef<HTMLDivElement>(null)
   const proxyPort = useRef<number>(0)
   const myHandleRef = useRef<string>('')
+  const activeRoomRef = useRef<{
+    code: string
+    key: Uint8Array
+    handle: string
+    invite: string
+  } | null>(null)
+  const shouldReconnectRef = useRef(false)
+  const reconnectAttemptRef = useRef(0)
+  const roomCursorRef = useRef(0)
+  const reconnectTimerRef = useRef<number | null>(null)
+  const pendingPayloadsRef = useRef<Array<{ payload: string; messageId: string }>>([])
+  const inFlightPayloadsRef = useRef<Map<string, string>>(new Map())
+
+  const refreshRooms = useCallback(() => {
+    listRooms()
+      .then(setSavedRooms)
+      .catch(() => setSavedRooms([]))
+  }, [])
+
+  useEffect(() => {
+    pruneExpiredMessages().catch(() => {})
+    refreshRooms()
+  }, [refreshRooms])
 
   useEffect(() => {
     const previouslyFocused = document.activeElement as HTMLElement | null
@@ -185,6 +289,17 @@ export default function DarkRoomPanel({ onClose }: DarkRoomPanelProps) {
       previouslyFocused?.focus()
     }
   }, [requestClose])
+
+  useEffect(() => {
+    if (phase !== 'chat') return
+    const restoreComposerFocus = () => {
+      if (!composerFocusLockedRef.current) return
+      window.api.darkroomFocusUI()
+      window.setTimeout(() => composerRef.current?.focus({ preventScroll: true }), 0)
+    }
+    window.addEventListener('blur', restoreComposerFocus)
+    return () => window.removeEventListener('blur', restoreComposerFocus)
+  }, [phase])
 
   // ── Boot: load config, start tor+proxy ───────────────────────────────────
   useEffect(() => {
@@ -259,15 +374,15 @@ export default function DarkRoomPanel({ onClose }: DarkRoomPanelProps) {
   }, [messages])
 
   // ── Create room ───────────────────────────────────────────────────────────
-  const handleCreate = useCallback(() => {
+  function handleCreate() {
     if (joining) return
     const code = randomRoomCode()
     const key = nacl.randomBytes(32) as Uint8Array
     joinRoom(code, key, handleInput.trim())
-  }, [handleInput, joining])
+  }
 
   // ── Join room from invite code ────────────────────────────────────────────
-  const handleJoin = useCallback(() => {
+  function handleJoin() {
     if (joining) return
     const raw = inviteInput.trim()
     if (!raw.includes(':')) {
@@ -287,10 +402,10 @@ export default function DarkRoomPanel({ onClose }: DarkRoomPanelProps) {
       return
     }
     joinRoom(code.toUpperCase(), key, handleInput.trim())
-  }, [inviteInput, handleInput, joining])
+  }
 
   // ── Connect WebSocket through local Tor proxy ─────────────────────────────
-  function joinRoom(code: string, key: Uint8Array, handle: string) {
+  async function joinRoom(code: string, key: Uint8Array, handle: string) {
     // Close any existing connection silently before opening a new one
     if (wsRef.current) {
       wsRef.current.onclose = null
@@ -302,12 +417,40 @@ export default function DarkRoomPanel({ onClose }: DarkRoomPanelProps) {
     setLobbyError('')
     roomKeyRef.current = key
     const invite = `${code}:${toB64(key)}`
+    activeRoomRef.current = { code, key, handle, invite }
+    roomCursorRef.current = savedRooms.find((room) => room.code === code)?.lastCursor ?? 0
+    shouldReconnectRef.current = true
+    reconnectAttemptRef.current = 0
+    setConnectionState('connecting')
+    try {
+      const history = await loadRoomMessages(code)
+      setMessages(history)
+    } catch {
+      setMessages([])
+    }
+
+    connectRoom(code, key, handle, invite)
+  }
+
+  function connectRoom(code: string, key: Uint8Array, handle: string, invite: string) {
+    if (!shouldReconnectRef.current) return
+    if (reconnectTimerRef.current !== null) {
+      window.clearTimeout(reconnectTimerRef.current)
+      reconnectTimerRef.current = null
+    }
 
     const ws = new WebSocket(`ws://127.0.0.1:${proxyPort.current}`)
     wsRef.current = ws
 
     ws.onopen = () => {
-      ws.send(JSON.stringify({ type: 'join', room: code, handle: handle || '' }))
+      ws.send(
+        JSON.stringify({
+          type: 'join',
+          room: code,
+          handle: handle || '',
+          since: roomCursorRef.current
+        })
+      )
     }
 
     ws.onmessage = (e) => {
@@ -318,13 +461,33 @@ export default function DarkRoomPanel({ onClose }: DarkRoomPanelProps) {
     }
 
     ws.onclose = () => {
+      if (wsRef.current !== ws) return
+      wsRef.current = null
+      for (const [payload, messageId] of inFlightPayloadsRef.current) {
+        if (!pendingPayloadsRef.current.some((item) => item.messageId === messageId)) {
+          pendingPayloadsRef.current.push({ payload, messageId })
+        }
+      }
+      inFlightPayloadsRef.current.clear()
       setJoining(false)
-      addSystem('Disconnected from room.')
+      if (shouldReconnectRef.current && activeRoomRef.current) {
+        setConnectionState('reconnecting')
+        const attempt = reconnectAttemptRef.current++
+        const delay = RECONNECT_DELAYS[Math.min(attempt, RECONNECT_DELAYS.length - 1)]
+        reconnectTimerRef.current = window.setTimeout(() => {
+          const room = activeRoomRef.current
+          if (room && shouldReconnectRef.current) {
+            connectRoom(room.code, room.key, room.handle, room.invite)
+          }
+        }, delay)
+      } else {
+        setConnectionState('offline')
+      }
     }
 
     ws.onerror = () => {
       setJoining(false)
-      setLobbyError('WebSocket error — is the proxy running?')
+      ws.close()
     }
   }
 
@@ -332,17 +495,71 @@ export default function DarkRoomPanel({ onClose }: DarkRoomPanelProps) {
     switch (msg.type) {
       case 'joined':
         setJoining(false)
+        setConnectionState('connected')
+        reconnectAttemptRef.current = 0
         setMyHandle(msg.handle)
         myHandleRef.current = msg.handle
         setRoomCode(code)
         setInviteCode(invite)
         setParticipants(msg.participants || [])
         setPhase('chat')
-        addSystem(`You joined as ${msg.handle}`)
+        saveRoom({
+          code,
+          key: toB64(key),
+          handle: msg.handle,
+          invite,
+          joinedAt: currentTimestamp(),
+          lastActiveAt: currentTimestamp(),
+          lastCursor: roomCursorRef.current
+        })
+          .then(refreshRooms)
+          .catch(() => {})
+        while (pendingPayloadsRef.current.length && wsRef.current?.readyState === WebSocket.OPEN) {
+          const pending = pendingPayloadsRef.current.shift()!
+          wsRef.current.send(JSON.stringify({ type: 'message', payload: pending.payload }))
+          inFlightPayloadsRef.current.set(pending.payload, pending.messageId)
+        }
         break
 
+      case 'history': {
+        if (!Array.isArray(msg.messages)) break
+        for (const envelope of msg.messages.slice(-1000)) {
+          if (
+            typeof envelope?.payload !== 'string' ||
+            envelope.payload.length > MAX_ENCRYPTED_PAYLOAD_CHARS
+          )
+            continue
+          const decrypted = decrypt(envelope.payload, key)
+          if (!decrypted) continue
+          try {
+            const parsed = JSON.parse(decrypted) as WireMessage
+            if (parsed.v !== 1 || typeof parsed.id !== 'string' || typeof parsed.text !== 'string')
+              continue
+            const attachment = validateAttachment(parsed.attachment)
+            if (parsed.attachment && !attachment) continue
+            const historical: ChatMessage = {
+              id: parsed.id,
+              handle: String(envelope.handle || 'unknown'),
+              text: parsed.text,
+              ts: typeof envelope.ts === 'number' ? envelope.ts : currentTimestamp(),
+              own: envelope.handle === myHandleRef.current,
+              attachment,
+              delivery: envelope.handle === myHandleRef.current ? 'sent' : undefined
+            }
+            setMessages((previous) =>
+              previous.some((item) => item.id === historical.id)
+                ? previous
+                : [...previous, historical].sort((a, b) => a.ts - b.ts)
+            )
+            saveMessage({ ...historical, roomCode: code }).catch(() => {})
+            recordRoomCursor(envelope.seq, code, key, invite)
+          } catch {}
+        }
+        recordRoomCursor(msg.cursor, code, key, invite)
+        break
+      }
+
       case 'message': {
-        if (msg.handle === myHandleRef.current) break // already added locally on send
         if (typeof msg.payload !== 'string' || msg.payload.length > MAX_ENCRYPTED_PAYLOAD_CHARS) {
           addSystem('Blocked an invalid or oversized attachment.')
           break
@@ -350,10 +567,12 @@ export default function DarkRoomPanel({ onClose }: DarkRoomPanelProps) {
         const decrypted = decrypt(msg.payload, key)
         let text = decrypted
         let attachment: ChatAttachment | undefined
+        let wireId = ''
         if (decrypted) {
           try {
             const parsed = JSON.parse(decrypted) as WireMessage
             if (parsed.v === 1) {
+              wireId = typeof parsed.id === 'string' ? parsed.id : ''
               text = parsed.text
               attachment = validateAttachment(parsed.attachment)
               if (parsed.attachment && !attachment) {
@@ -363,16 +582,37 @@ export default function DarkRoomPanel({ onClose }: DarkRoomPanelProps) {
             }
           } catch {}
         }
-        setMessages((prev) => [
-          ...prev,
-          {
-            handle: msg.handle,
-            text,
-            ts: msg.ts,
-            own: false,
-            attachment
+        if (msg.handle === myHandleRef.current) {
+          const messageId = inFlightPayloadsRef.current.get(msg.payload) || wireId
+          inFlightPayloadsRef.current.delete(msg.payload)
+          if (messageId) {
+            setMessages((previous) => {
+              const updated = previous.map((item) =>
+                item.id === messageId ? { ...item, delivery: 'sent' as const } : item
+              )
+              const delivered = updated.find((item) => item.id === messageId)
+              if (delivered && !delivered.isSystem) {
+                saveMessage({ ...delivered, roomCode: code }).catch(() => {})
+              }
+              return updated
+            })
           }
-        ])
+          recordRoomCursor(msg.seq, code, key, invite)
+          break
+        }
+        const incoming: ChatMessage = {
+          id: wireId || crypto.randomUUID(),
+          handle: msg.handle,
+          text,
+          ts: typeof msg.ts === 'number' ? msg.ts : currentTimestamp(),
+          own: false,
+          attachment
+        }
+        setMessages((prev) =>
+          prev.some((existing) => existing.id === incoming.id) ? prev : [...prev, incoming]
+        )
+        saveMessage({ ...incoming, roomCode: code }).catch(() => {})
+        recordRoomCursor(msg.seq, code, key, invite)
         break
       }
 
@@ -389,38 +629,81 @@ export default function DarkRoomPanel({ onClose }: DarkRoomPanelProps) {
     }
   }
 
+  function recordRoomCursor(value: unknown, code: string, key: Uint8Array, invite: string): void {
+    if (typeof value !== 'number' || !Number.isSafeInteger(value) || value <= roomCursorRef.current)
+      return
+    roomCursorRef.current = value
+    const existing = savedRooms.find((room) => room.code === code)
+    saveRoom({
+      code,
+      key: toB64(key),
+      handle: myHandleRef.current || existing?.handle || '',
+      invite,
+      joinedAt: existing?.joinedAt ?? currentTimestamp(),
+      lastActiveAt: currentTimestamp(),
+      lastCursor: value
+    })
+      .then(refreshRooms)
+      .catch(() => {})
+  }
+
   function addSystem(text: string) {
     setMessages((prev) => [
       ...prev,
-      { handle: '', text, ts: Date.now(), own: false, isSystem: true }
+      {
+        id: crypto.randomUUID(),
+        handle: '',
+        text,
+        ts: currentTimestamp(),
+        own: false,
+        isSystem: true
+      }
     ])
   }
 
   // ── Send message ──────────────────────────────────────────────────────────
   const sendWireMessage = useCallback((text: string, attachment?: ChatAttachment) => {
-    if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN || !roomKeyRef.current)
-      return false
+    if (!roomKeyRef.current || !activeRoomRef.current) return false
     const safeAttachment = attachment ? validateAttachment(attachment) : undefined
     if (attachment && !safeAttachment) return false
+    const messageId = crypto.randomUUID()
     const payload = encrypt(
       JSON.stringify({
         v: 1,
+        id: messageId,
         text: text.slice(0, 2000),
         attachment: safeAttachment
       } satisfies WireMessage),
       roomKeyRef.current
     )
-    wsRef.current.send(JSON.stringify({ type: 'message', payload }))
-    setMessages((prev) => [
-      ...prev,
-      {
-        handle: myHandleRef.current,
-        text: text.slice(0, 2000),
-        attachment: safeAttachment,
-        ts: Date.now(),
-        own: true
-      }
-    ])
+    const isOpen = wsRef.current?.readyState === WebSocket.OPEN
+    const outgoing: ChatMessage = {
+      id: messageId,
+      handle: myHandleRef.current,
+      text: text.slice(0, 2000),
+      attachment: safeAttachment,
+      ts: currentTimestamp(),
+      own: true,
+      delivery: 'pending'
+    }
+    if (isOpen) {
+      wsRef.current!.send(JSON.stringify({ type: 'message', payload }))
+      inFlightPayloadsRef.current.set(payload, messageId)
+    } else {
+      pendingPayloadsRef.current.push({ payload, messageId })
+      setConnectionState('reconnecting')
+    }
+    setMessages((prev) => [...prev, outgoing])
+    saveMessage({ ...outgoing, roomCode: activeRoomRef.current.code }).catch(() => {})
+    saveRoom({
+      code: activeRoomRef.current.code,
+      key: toB64(activeRoomRef.current.key),
+      handle: myHandleRef.current,
+      invite: activeRoomRef.current.invite,
+      joinedAt: currentTimestamp(),
+      lastActiveAt: currentTimestamp(),
+      lastCursor: roomCursorRef.current
+    }).catch(() => {})
     return true
   }, [])
 
@@ -478,6 +761,9 @@ export default function DarkRoomPanel({ onClose }: DarkRoomPanelProps) {
 
   // ── Panic / leave ─────────────────────────────────────────────────────────
   const panic = useCallback(() => {
+    shouldReconnectRef.current = false
+    activeRoomRef.current = null
+    if (reconnectTimerRef.current !== null) window.clearTimeout(reconnectTimerRef.current)
     wsRef.current?.close()
     wsRef.current = null
     roomKeyRef.current = null
@@ -487,8 +773,22 @@ export default function DarkRoomPanel({ onClose }: DarkRoomPanelProps) {
     setInviteCode('')
     setMyHandle('')
     setMsgText('')
+    pendingPayloadsRef.current = []
+    inFlightPayloadsRef.current.clear()
     setPhase('lobby')
-  }, [])
+    setConnectionState('offline')
+    refreshRooms()
+  }, [refreshRooms])
+
+  function rejoinSavedRoom(room: StoredRoom) {
+    try {
+      const key = fromB64(room.key)
+      if (key.length !== 32) throw new Error('invalid key')
+      joinRoom(room.code, key, handleInput.trim() || room.handle)
+    } catch {
+      setLobbyError(`Saved key for ${room.code} is invalid.`)
+    }
+  }
 
   // ── Copy invite ───────────────────────────────────────────────────────────
   const copyInvite = useCallback(() => {
@@ -504,13 +804,15 @@ export default function DarkRoomPanel({ onClose }: DarkRoomPanelProps) {
       if (wsRef.current?.readyState === WebSocket.OPEN) {
         wsRef.current.send(JSON.stringify({ type: 'ping' }))
       }
-    }, 25_000)
+    }, HEARTBEAT_INTERVAL)
     return () => clearInterval(id)
   }, [])
 
   // ── Cleanup on unmount ────────────────────────────────────────────────────
   useEffect(() => {
     return () => {
+      shouldReconnectRef.current = false
+      if (reconnectTimerRef.current !== null) window.clearTimeout(reconnectTimerRef.current)
       wsRef.current?.close()
     }
   }, [])
@@ -534,6 +836,9 @@ export default function DarkRoomPanel({ onClose }: DarkRoomPanelProps) {
         aria-labelledby="darkroom-title"
         tabIndex={-1}
         onKeyDown={trapFocus}
+        onPointerDownCapture={(event) => {
+          if (event.target !== composerRef.current) composerFocusLockedRef.current = false
+        }}
         onDragEnter={(event) => {
           event.preventDefault()
           if (phase === 'chat') setDragActive(true)
@@ -613,7 +918,7 @@ export default function DarkRoomPanel({ onClose }: DarkRoomPanelProps) {
         {/* ── Phase: lobby (create / join) ── */}
         {phase === 'lobby' && (
           <div style={S.centered}>
-            <div style={{ ...S.setupBox, width: 360 }}>
+            <div style={{ ...S.setupBox, width: 400 }}>
               <div style={S.setupTitle}>ENTER DARK ROOM</div>
               <div style={S.field}>
                 <label style={S.label}>
@@ -631,6 +936,24 @@ export default function DarkRoomPanel({ onClose }: DarkRoomPanelProps) {
                   spellCheck={false}
                 />
               </div>
+
+              {savedRooms.length > 0 && (
+                <div style={S.savedRooms}>
+                  <div style={S.label}>YOUR ROOMS</div>
+                  {savedRooms.map((room) => (
+                    <button
+                      key={room.code}
+                      style={S.savedRoomButton}
+                      onClick={() => rejoinSavedRoom(room)}
+                      disabled={joining}
+                    >
+                      <span>{room.code}</span>
+                      <small>Last active {new Date(room.lastActiveAt).toLocaleDateString()}</small>
+                    </button>
+                  ))}
+                  <div style={S.retentionNote}>Messages reset automatically after 30 days.</div>
+                </div>
+              )}
 
               <button
                 style={{
@@ -699,6 +1022,26 @@ export default function DarkRoomPanel({ onClose }: DarkRoomPanelProps) {
               <div style={S.sideSection}>
                 <div style={S.sideLabel}>ROOM</div>
                 <div style={{ ...S.sideValue, letterSpacing: 2, fontSize: 13 }}>{roomCode}</div>
+                <div style={S.connectionStatus} data-state={connectionState}>
+                  <span
+                    style={{
+                      ...S.connectionDot,
+                      background:
+                        connectionState === 'connected'
+                          ? '#39d98a'
+                          : connectionState === 'offline'
+                            ? '#ff4466'
+                            : '#ffb020'
+                    }}
+                  />
+                  {connectionState === 'connected'
+                    ? 'Connected'
+                    : connectionState === 'reconnecting'
+                      ? 'Reconnecting…'
+                      : connectionState === 'connecting'
+                        ? 'Connecting…'
+                        : 'Offline'}
+                </div>
               </div>
 
               <div style={S.sideSection}>
@@ -754,7 +1097,7 @@ export default function DarkRoomPanel({ onClose }: DarkRoomPanelProps) {
                   Via Tor · E2E encrypted
                 </div>
                 <button style={S.btnDanger} onClick={panic}>
-                  Leave room
+                  Back to rooms
                 </button>
               </div>
             </div>
@@ -768,59 +1111,7 @@ export default function DarkRoomPanel({ onClose }: DarkRoomPanelProps) {
                 </div>
               )}
               <div style={S.messageList}>
-                {messages.map((m, i) => (
-                  <div key={i} style={m.isSystem ? S.sysMsg : m.own ? S.ownMsg : S.otherMsg}>
-                    {!m.isSystem && (
-                      <div style={S.msgHeader}>
-                        <span
-                          style={{
-                            color: m.own ? 'var(--color-accent)' : 'var(--color-text-secondary)',
-                            fontSize: 11
-                          }}
-                        >
-                          {m.handle}
-                        </span>
-                        <span style={{ fontSize: 10, color: 'var(--color-text-muted)' }}>
-                          {fmtTime(m.ts)}
-                        </span>
-                      </div>
-                    )}
-                    <div style={m.isSystem ? {} : S.msgBody}>
-                      {m.text === null ? (
-                        <span
-                          style={{
-                            color: 'var(--color-error, #ff4466)',
-                            fontStyle: 'italic',
-                            fontSize: 12
-                          }}
-                        >
-                          [decryption failed]
-                        </span>
-                      ) : m.attachment?.type === 'image' ? (
-                        <figure className="darkroom-attachment">
-                          <img src={m.attachment.url} alt={m.attachment.name || 'Shared image'} />
-                          <figcaption>{m.attachment.name || 'Encrypted image'}</figcaption>
-                        </figure>
-                      ) : m.attachment?.type === 'link' ? (
-                        <a
-                          className="darkroom-link-card"
-                          href={m.attachment.url}
-                          target="_blank"
-                          rel="noreferrer"
-                          onClick={(event) => {
-                            event.preventDefault()
-                            window.api.createTab(m.attachment!.url)
-                          }}
-                        >
-                          <span>Shared link</span>
-                          <strong>{m.attachment.url}</strong>
-                        </a>
-                      ) : (
-                        m.text
-                      )}
-                    </div>
-                  </div>
-                ))}
+                <MessageHistory messages={messages} />
                 <div ref={msgEndRef} />
               </div>
 
@@ -835,10 +1126,26 @@ export default function DarkRoomPanel({ onClose }: DarkRoomPanelProps) {
 
               <div style={S.inputRow}>
                 <input
+                  ref={composerRef}
                   style={S.msgInput}
-                  placeholder="Message (encrypted before sending)..."
+                  placeholder={
+                    connectionState === 'connected'
+                      ? 'Message (encrypted before sending)...'
+                      : 'Message will be queued until reconnected...'
+                  }
                   value={msgText}
                   onChange={(e) => setMsgText(e.target.value)}
+                  onFocus={() => {
+                    composerFocusLockedRef.current = true
+                  }}
+                  onBlur={() => {
+                    if (!composerFocusLockedRef.current) return
+                    window.setTimeout(() => {
+                      if (!composerFocusLockedRef.current || phase !== 'chat') return
+                      window.api.darkroomFocusUI()
+                      composerRef.current?.focus({ preventScroll: true })
+                    }, 0)
+                  }}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' && !e.shiftKey) {
                       e.preventDefault()
@@ -973,6 +1280,37 @@ const S: Record<string, React.CSSProperties> = {
     letterSpacing: 1,
     fontFamily: 'monospace'
   },
+  savedRooms: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 6,
+    padding: 10,
+    maxHeight: 190,
+    overflowY: 'auto',
+    background: 'var(--color-bg-primary, #141414)',
+    border: '1px solid var(--color-border-subtle)',
+    borderRadius: 8
+  },
+  savedRoomButton: {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    width: '100%',
+    padding: '9px 10px',
+    border: '1px solid var(--color-border-subtle)',
+    borderRadius: 6,
+    background: 'var(--color-bg-secondary, #19191f)',
+    color: 'var(--color-text-primary)',
+    cursor: 'pointer',
+    fontFamily: 'monospace',
+    textAlign: 'left'
+  },
+  retentionNote: {
+    color: 'var(--color-text-muted)',
+    fontSize: 10,
+    paddingTop: 2
+  },
   input: {
     background: 'var(--color-bg-primary, #141414)',
     border: '1px solid var(--color-border-subtle)',
@@ -1075,6 +1413,21 @@ const S: Record<string, React.CSSProperties> = {
     color: 'var(--color-accent)',
     fontFamily: 'monospace',
     wordBreak: 'break-all'
+  },
+  connectionStatus: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 7,
+    color: 'var(--color-text-muted)',
+    fontSize: 10,
+    fontFamily: 'monospace'
+  },
+  connectionDot: {
+    width: 7,
+    height: 7,
+    borderRadius: '50%',
+    boxShadow: '0 0 8px currentColor'
   },
   chatMain: {
     flex: 1,

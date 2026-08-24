@@ -1,4 +1,4 @@
-import { app, BaseWindow, WebContentsView, Menu, clipboard } from 'electron'
+import { app, BaseWindow, WebContentsView, Menu, clipboard, dialog } from 'electron'
 import { WindowManager } from './windowManager'
 import type { GhostStackOrchestrator } from '../ghoststack/core/GhostStackOrchestrator'
 import { createWindow } from './index'
@@ -36,7 +36,7 @@ export class TabManager {
     this.startSuspensionMonitor()
   }
 
-  createTab(url: string): string {
+  createTab(url: string, activate = true): string {
     const id = `tab-${++tabIdCounter}`
     const normalizedUrl = this.normalizeUrl(url)
 
@@ -100,6 +100,32 @@ export class TabManager {
         const ids = Array.from(this.tabs.keys())
         const index = key === '9' ? ids.length - 1 : Number(key) - 1
         if (ids[index]) this.switchTab(ids[index])
+      } else if (key === 'f' && !input.shift) {
+        event.preventDefault()
+        this.uiView.webContents.focus()
+        this.sendToUI('find:open')
+      } else if (key === 'r' && input.shift) {
+        event.preventDefault()
+        view.webContents.reloadIgnoringCache()
+      } else if (key === 'p' && !input.shift) {
+        event.preventDefault()
+        this.printPage(id)
+      } else if (key === 's' && !input.shift) {
+        event.preventDefault()
+        this.savePage(id)
+      } else if (key === ',' && !input.shift) {
+        event.preventDefault()
+        this.uiView.webContents.focus()
+        this.sendToUI('menu:action', 'settings')
+      } else if ((key === '+' || key === '=') && !input.shift) {
+        event.preventDefault()
+        this.changeZoom(id, 10)
+      } else if (key === '-' && !input.shift) {
+        event.preventDefault()
+        this.changeZoom(id, -10)
+      } else if (key === '0' && !input.shift) {
+        event.preventDefault()
+        this.setZoom(id, 100)
       }
     })
 
@@ -134,11 +160,30 @@ export class TabManager {
     // Honor explicit tab requests while blocking scripted popup/new-window noise.
     view.webContents.setWindowOpenHandler(({ url, disposition }) => {
       if (disposition === 'foreground-tab' || disposition === 'background-tab') {
-        this.createTab(url)
+        this.createTab(url, disposition === 'foreground-tab')
       } else {
         console.log(`[Tabs] Blocked popup request (${disposition}): ${url}`)
       }
       return { action: 'deny' }
+    })
+
+    view.webContents.on('found-in-page', (_event, result) => {
+      if (id !== this.activeTabId) return
+      this.sendToUI('find:result', {
+        matches: result.matches,
+        activeMatch: result.activeMatchOrdinal
+      })
+    })
+
+    view.webContents.on('render-process-gone', (_event, details) => {
+      this.sendToUI('tab:updated', id, {
+        isLoading: false,
+        loadError: {
+          code: -1,
+          description: `Page process ended: ${details.reason}`,
+          url: managedTab.url
+        }
+      })
     })
 
     // Track the URL BEFORE redirect happens (will-navigate fires before will-redirect)
@@ -302,18 +347,16 @@ export class TabManager {
     view.webContents.on('did-start-loading', () => {
       this.sendToUI('tab:updated', id, { isLoading: true, loadProgress: 8, loadError: null })
       this.positionTabs()
+    })
 
-      // Inject GhostStack Fingerprint Shield
+    view.webContents.on('dom-ready', () => {
+      this.sendToUI('tab:updated', id, { loadProgress: 72 })
       const spoofScript = this.ghostStack.getFingerprintShield().getSpoofScript()
       if (spoofScript) {
         view.webContents.executeJavaScript(spoofScript).catch((err) => {
           console.error('[GhostStack] Failed to inject fingerprint shield:', err)
         })
       }
-    })
-
-    view.webContents.on('dom-ready', () => {
-      this.sendToUI('tab:updated', id, { loadProgress: 72 })
     })
 
     view.webContents.on('did-finish-load', () => {
@@ -382,6 +425,10 @@ export class TabManager {
 
       if (params.linkURL) {
         template.push({
+          label: 'Open link in background tab',
+          click: () => this.createTab(params.linkURL, false)
+        })
+        template.push({
           label: 'Open link in new tab',
           click: () => {
             this.createTab(params.linkURL)
@@ -399,13 +446,38 @@ export class TabManager {
             clipboard.writeText(params.linkURL)
           }
         })
+        template.push({ type: 'separator' })
       }
-
-      template.push({
-        label: 'Copy',
-        role: 'copy',
-        enabled: params.editFlags.canCopy
-      })
+      if (params.isEditable) {
+        template.push(
+          { label: 'Undo', role: 'undo', enabled: params.editFlags.canUndo },
+          { label: 'Redo', role: 'redo', enabled: params.editFlags.canRedo },
+          { type: 'separator' },
+          { label: 'Cut', role: 'cut', enabled: params.editFlags.canCut },
+          { label: 'Copy', role: 'copy', enabled: params.editFlags.canCopy },
+          { label: 'Paste', role: 'paste', enabled: params.editFlags.canPaste },
+          { label: 'Select All', role: 'selectAll', enabled: params.editFlags.canSelectAll }
+        )
+      } else {
+        template.push({ label: 'Copy', role: 'copy', enabled: params.editFlags.canCopy })
+      }
+      template.push(
+        { type: 'separator' },
+        {
+          label: 'Back',
+          click: () => this.goBack(id),
+          enabled: view.webContents.navigationHistory.canGoBack()
+        },
+        {
+          label: 'Forward',
+          click: () => this.goForward(id),
+          enabled: view.webContents.navigationHistory.canGoForward()
+        },
+        { label: 'Reload', click: () => this.reload(id) },
+        { type: 'separator' },
+        { label: 'Save page as…', click: () => this.savePage(id) },
+        { label: 'Print…', click: () => this.printPage(id) }
+      )
 
       const contextMenu = Menu.buildFromTemplate(template)
       contextMenu.popup({ window: this.window })
@@ -435,7 +507,12 @@ export class TabManager {
       isSuspended: false
     })
 
-    this.switchTab(id)
+    if (activate) this.switchTab(id)
+    else {
+      view.setVisible(false)
+      this.window.contentView.removeChildView(view)
+      this.sendToUI('tabs:state', this.getTabsState())
+    }
     return id
   }
 
@@ -519,7 +596,7 @@ export class TabManager {
         this.switchTab(remaining[remaining.length - 1])
       } else {
         this.activeTabId = null
-        this.uiView.webContents.focus()
+        this.createTab('ghost://newtab')
       }
     }
 
@@ -632,6 +709,57 @@ export class TabManager {
     const tab = this.tabs.get(id)
     if (!tab) return
     tab.view.webContents.stop()
+  }
+
+  hardReload(id: string): void {
+    this.tabs.get(id)?.view.webContents.reloadIgnoringCache()
+  }
+
+  findInPage(id: string, text: string, forward = true, findNext = false): void {
+    const tab = this.tabs.get(id)
+    if (!tab || !text) return
+    tab.view.webContents.findInPage(text, { forward, findNext })
+  }
+
+  stopFindInPage(
+    id: string,
+    action: 'clearSelection' | 'keepSelection' | 'activateSelection' = 'clearSelection'
+  ): void {
+    this.tabs.get(id)?.view.webContents.stopFindInPage(action)
+  }
+
+  setZoom(id: string, percent: number): void {
+    const tab = this.tabs.get(id)
+    if (!tab) return
+    const clamped = Math.max(25, Math.min(500, Math.round(percent)))
+    tab.view.webContents.setZoomFactor(clamped / 100)
+    this.sendToUI('zoom:changed', clamped)
+  }
+
+  changeZoom(id: string, delta: number): void {
+    const tab = this.tabs.get(id)
+    if (!tab) return
+    this.setZoom(id, Math.round(tab.view.webContents.getZoomFactor() * 100) + delta)
+  }
+
+  printPage(id: string): void {
+    const tab = this.tabs.get(id)
+    if (!tab) return
+    tab.view.webContents.print({ printBackground: true }, () => {})
+  }
+
+  async savePage(id: string): Promise<void> {
+    const tab = this.tabs.get(id)
+    if (!tab) return
+    const safeTitle = (tab.title || 'page').replace(/[<>:"/\\|?*]+/g, '_')
+    const result = await dialog.showSaveDialog({
+      title: 'Save page',
+      defaultPath: `${safeTitle}.html`,
+      filters: [{ name: 'Web page, complete', extensions: ['html'] }]
+    })
+    if (!result.canceled && result.filePath) {
+      await tab.view.webContents.savePage(result.filePath, 'HTMLComplete')
+    }
   }
 
   muteTab(id: string, mute: boolean): void {

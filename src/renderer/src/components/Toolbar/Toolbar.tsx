@@ -2,10 +2,18 @@ import { useBrowser } from '../../context/BrowserContext'
 import AddressBar from './AddressBar'
 import NavButton from './NavButton'
 import KebabMenu from './KebabMenu'
+import FindBar from './FindBar'
 
 export default function Toolbar() {
-  const { state, dispatch, goBack, goForward, reload, stop } = useBrowser()
+  const { state, dispatch, goBack, goForward, reload, stop, addShortcut, removeShortcut } =
+    useBrowser()
   const activeTab = state.tabs.find((t) => t.id === state.activeTabId)
+  const isBookmarkable = Boolean(
+    activeTab?.url && !activeTab.url.startsWith('ghost:') && !activeTab.url.startsWith('about:')
+  )
+  const isBookmarked = Boolean(
+    isBookmarkable && state.shortcuts.some((shortcut) => shortcut.url === activeTab?.url)
+  )
 
   return (
     <div
@@ -89,7 +97,7 @@ export default function Toolbar() {
       </div>
 
       {/* Address bar */}
-      <AddressBar />
+      {state.findOpen ? <FindBar /> : <AddressBar />}
 
       {/* Right actions */}
       <div className="toolbar-actions flex items-center gap-1.5">
@@ -125,11 +133,33 @@ export default function Toolbar() {
         </NavButton>
 
         {/* Bookmark star */}
-        <NavButton onClick={() => {}} title="Bookmark this page" className="toolbar-bookmark">
+        <NavButton
+          onClick={() => {
+            if (!activeTab || !isBookmarkable) return
+            if (isBookmarked) {
+              removeShortcut(activeTab.url)
+              return
+            }
+            let name = activeTab.title || 'Bookmark'
+            try {
+              if (!activeTab.title) name = new URL(activeTab.url).hostname.replace(/^www\./, '')
+            } catch {}
+            addShortcut({
+              name,
+              url: activeTab.url,
+              icon: name.charAt(0).toUpperCase(),
+              color: '#7c6cff'
+            })
+          }}
+          disabled={!isBookmarkable}
+          title={isBookmarked ? 'Remove bookmark' : 'Bookmark this page'}
+          className={`toolbar-bookmark ${isBookmarked ? 'active' : ''}`}
+        >
           <svg width="15" height="15" viewBox="0 0 15 15" fill="none">
             <path
               d="M7.5 2l1.7 3.5 3.8.5-2.7 2.7.7 3.8L7.5 10.7 4 12.5l.7-3.8L2 6l3.8-.5z"
               stroke="currentColor"
+              fill={isBookmarked ? 'currentColor' : 'none'}
               strokeWidth="1.1"
               strokeLinejoin="round"
             />

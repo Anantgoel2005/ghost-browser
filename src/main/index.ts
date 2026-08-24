@@ -1,4 +1,4 @@
-import { app, BaseWindow, WebContentsView, ipcMain, Menu, nativeImage } from 'electron'
+import { app, BaseWindow, WebContentsView, ipcMain, Menu, nativeImage, session } from 'electron'
 import { initializeGhostProtocol } from '../ghoststack/core/network/GhostProtocol'
 
 import { join } from 'path'
@@ -31,6 +31,8 @@ app.commandLine.appendSwitch('force-renderer-accessibility')
 // --- Anti-Bot / Anti-Fingerprint ---
 // Hide the fact that this is an automated browser (removes navigator.webdriver)
 app.commandLine.appendSwitch('disable-blink-features', 'AutomationControlled')
+// Prevent WebRTC from bypassing the configured proxy and exposing local/public IPs.
+app.commandLine.appendSwitch('force-webrtc-ip-handling-policy', 'disable_non_proxied_udp')
 
 import { UserAgentRotator } from '../ghoststack/privacy/UserAgentRotator'
 const uaRotator = new UserAgentRotator()
@@ -51,7 +53,7 @@ protocol.registerSchemesAsPrivileged([
       standard: true,
       secure: true,
       supportFetchAPI: true,
-      bypassCSP: true,
+      bypassCSP: false,
       corsEnabled: true,
       stream: true
     }
@@ -101,10 +103,7 @@ export function createWindow(initialUrl?: string): void {
       sandbox: true,
       contextIsolation: true,
       nodeIntegration: false,
-      // Dark Room connects to ws://127.0.0.1:<port>. In the packaged build the
-      // renderer loads from file:// (a secure context), which would block that
-      // cleartext WebSocket as mixed content. Allow local insecure content.
-      allowRunningInsecureContent: true
+      allowRunningInsecureContent: false
     }
   })
 
@@ -255,6 +254,27 @@ function registerIpcHandlers(): void {
     const inst = findInstanceByWebContents(event.sender)
     inst?.tabManager.stop(id)
   })
+  ipcMain.on('tab:hard-reload', (event, id: string) => {
+    findInstanceByWebContents(event.sender)?.tabManager.hardReload(id)
+  })
+  ipcMain.on('tab:find', (event, id: string, text: string, forward: boolean, findNext: boolean) => {
+    findInstanceByWebContents(event.sender)?.tabManager.findInPage(id, text, forward, findNext)
+  })
+  ipcMain.on(
+    'tab:stop-find',
+    (event, id: string, action: 'clearSelection' | 'keepSelection' | 'activateSelection') => {
+      findInstanceByWebContents(event.sender)?.tabManager.stopFindInPage(id, action)
+    }
+  )
+  ipcMain.on('tab:set-zoom', (event, id: string, percent: number) => {
+    findInstanceByWebContents(event.sender)?.tabManager.setZoom(id, percent)
+  })
+  ipcMain.on('tab:print', (event, id: string) => {
+    findInstanceByWebContents(event.sender)?.tabManager.printPage(id)
+  })
+  ipcMain.on('tab:save-page', (event, id: string) => {
+    findInstanceByWebContents(event.sender)?.tabManager.savePage(id)
+  })
   ipcMain.on('tab:mute', (event, id: string) => {
     const inst = findInstanceByWebContents(event.sender)
     inst?.tabManager.muteTab(id, true)
@@ -322,6 +342,54 @@ function registerIpcHandlers(): void {
           inst.uiView.webContents.send('menu:action', 'add-shortcut')
         }
       },
+      {
+        label: 'Find in Page',
+        accelerator: 'CmdOrCtrl+F',
+        click: () => inst.uiView.webContents.send('find:open')
+      },
+      {
+        label: 'Save Page As…',
+        accelerator: 'CmdOrCtrl+S',
+        enabled: !!inst.tabManager.getActiveTab(),
+        click: () => {
+          const tab = inst.tabManager.getActiveTab()
+          if (tab) inst.tabManager.savePage(tab.id)
+        }
+      },
+      {
+        label: 'Print…',
+        accelerator: 'CmdOrCtrl+P',
+        enabled: !!inst.tabManager.getActiveTab(),
+        click: () => {
+          const tab = inst.tabManager.getActiveTab()
+          if (tab) inst.tabManager.printPage(tab.id)
+        }
+      },
+      { type: 'separator' },
+      {
+        label: 'Zoom In',
+        accelerator: 'CmdOrCtrl+Plus',
+        click: () => {
+          const tab = inst.tabManager.getActiveTab()
+          if (tab) inst.tabManager.changeZoom(tab.id, 10)
+        }
+      },
+      {
+        label: 'Zoom Out',
+        accelerator: 'CmdOrCtrl+-',
+        click: () => {
+          const tab = inst.tabManager.getActiveTab()
+          if (tab) inst.tabManager.changeZoom(tab.id, -10)
+        }
+      },
+      {
+        label: 'Actual Size',
+        accelerator: 'CmdOrCtrl+0',
+        click: () => {
+          const tab = inst.tabManager.getActiveTab()
+          if (tab) inst.tabManager.setZoom(tab.id, 100)
+        }
+      },
       { type: 'separator' },
       {
         label: 'Light Theme',
@@ -354,6 +422,11 @@ function registerIpcHandlers(): void {
         click: () => {
           inst.uiView.webContents.send('menu:action', 'commands')
         }
+      },
+      {
+        label: 'Settings',
+        accelerator: 'CmdOrCtrl+,',
+        click: () => inst.uiView.webContents.send('menu:action', 'settings')
       }
     ])
     contextMenu.popup({ window: inst.mainWindow })
@@ -446,6 +519,11 @@ function registerIpcHandlers(): void {
     torService.stop()
     return true
   })
+
+  ipcMain.on('darkroom:focus-ui', (event) => {
+    const inst = findInstanceByWebContents(event.sender)
+    if (inst && !inst.uiView.webContents.isDestroyed()) inst.uiView.webContents.focus()
+  })
 }
 
 function startMemoryMonitor(view: WebContentsView): void {
@@ -468,6 +546,16 @@ app.whenReady().then(async () => {
   // Initialize persistent logging FIRST — all console.log calls are now saved to disk
   initLogger()
   console.log(`[Ghost Browser] Log file: ${getLogFilePath()}`)
+
+  // Deny sensitive browser capabilities unless Ghost explicitly provides a
+  // user-facing grant flow. Keep only ordinary fullscreen and sanitized copy.
+  const safePermissions = new Set(['fullscreen', 'clipboard-sanitized-write'])
+  session.defaultSession.setPermissionCheckHandler((_webContents, permission) =>
+    safePermissions.has(permission)
+  )
+  session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback) =>
+    callback(safePermissions.has(permission))
+  )
 
   // Set macOS Dock Icon dynamically during development
   if (process.platform === 'darwin') {
