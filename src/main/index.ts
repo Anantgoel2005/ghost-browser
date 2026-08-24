@@ -9,6 +9,7 @@ import { GhostStackOrchestrator } from '../ghoststack/core/GhostStackOrchestrato
 import { initLogger, closeLogger, getLogFilePath } from '../ghoststack/core/Logger'
 import { torService } from './services/TorService'
 import { darkRoomProxy, resolveOnionAddr } from './services/DarkRoomProxy'
+import { startMcpBridge, stopMcpBridge } from './mcpBridge'
 // import { AppUpdater } from './autoUpdater'
 
 // ─── GhostStack Chromium Flags ───
@@ -487,6 +488,11 @@ app.whenReady().then(async () => {
   registerIpcHandlers()
   createWindow()
 
+  // Start MCP bridge for AI agent integration
+  startMcpBridge().catch((err) => {
+    console.error('[MCP Bridge] Failed to start:', err)
+  })
+
   // Pre-warm Tor in the background so Dark Room lobby is instant when user opens it
   setTimeout(async () => {
     try {
@@ -528,6 +534,8 @@ app.whenReady().then(async () => {
 app.on('window-all-closed', () => {
   // Clean up GhostStack — wipe all session data
   ghostStack?.destroy()
+  // Stop MCP bridge
+  stopMcpBridge()
   // Stop Tor and DarkRoom proxy to prevent orphaned processes
   darkRoomProxy.stop()
   torService.stop()
