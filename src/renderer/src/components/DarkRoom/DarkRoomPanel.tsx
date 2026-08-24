@@ -2,6 +2,7 @@ import { memo, useEffect, useRef, useState, useCallback } from 'react'
 // @ts-ignore — tweetnacl is a CJS/UMD bundle, types via @types/tweetnacl if added
 import nacl from 'tweetnacl'
 import { trapFocus } from '../../utils/focusTrap'
+import ChakravyuhEmblem from '../common/ChakravyuhEmblem'
 import {
   listRooms,
   loadRoomMessages,
@@ -41,9 +42,9 @@ function getOrCreateIdentity(): Identity {
 }
 
 function deriveHandle(pubKeyB64: string): string {
-  // First 8 chars of the base64 pubkey, lowercased, prefixed with "ghost-"
+  // First 8 chars of the base64 pubkey, lowercased, prefixed with "maya-"
   return (
-    'ghost-' +
+    'maya-' +
     pubKeyB64
       .replace(/[^a-zA-Z0-9]/g, '')
       .slice(0, 8)
@@ -239,11 +240,18 @@ export default function DarkRoomPanel({ onClose }: DarkRoomPanelProps) {
     'offline' | 'connecting' | 'connected' | 'reconnecting'
   >('offline')
   const [closing, setClosing] = useState(false)
-  const requestClose = useCallback(() => {
-    if (closing) return
-    setClosing(true)
-    window.setTimeout(onClose, 190)
-  }, [closing, onClose])
+  const requestClose = useCallback(
+    (e?: React.MouseEvent) => {
+      if (e) {
+        e.stopPropagation()
+        e.preventDefault()
+      }
+      if (closing) return
+      setClosing(true)
+      window.setTimeout(onClose, 190)
+    },
+    [closing, onClose]
+  )
 
   const wsRef = useRef<WebSocket | null>(null)
   const roomKeyRef = useRef<Uint8Array | null>(null)
@@ -312,7 +320,7 @@ export default function DarkRoomPanel({ onClose }: DarkRoomPanelProps) {
       if (cfg.onionAddr) setOnionAddr(cfg.onionAddr)
 
       if (!cfg.torFound) {
-        setTorError('Tor not found. Try reinstalling Ghost Browser or contact support.')
+        setTorError('Tor not found. Try reinstalling Chakravyuh or contact support.')
         setPhase('connecting-tor')
         return
       }
@@ -349,7 +357,7 @@ export default function DarkRoomPanel({ onClose }: DarkRoomPanelProps) {
 
       if (!result.ok) {
         if (result.error === 'TOR_NOT_FOUND') {
-          setTorError('Tor not found. Try reinstalling Ghost Browser or contact support.')
+          setTorError('Tor not found. Try reinstalling Chakravyuh or contact support.')
         } else if (result.error === 'NO_ONION_ADDR') {
           setPhase('setup-onion')
         } else {
@@ -415,6 +423,29 @@ export default function DarkRoomPanel({ onClose }: DarkRoomPanelProps) {
 
     setJoining(true)
     setLobbyError('')
+
+    // Ensure proxy is running and has a valid port
+    if (!proxyPort.current) {
+      try {
+        const result = await window.api.darkroomStart()
+        if (result.ok && result.port) {
+          proxyPort.current = result.port
+        } else {
+          setJoining(false)
+          setLobbyError(
+            result.error
+              ? `Tor error: ${result.error}`
+              : 'Tor proxy failed to start. Check your connection.'
+          )
+          return
+        }
+      } catch {
+        setJoining(false)
+        setLobbyError('Failed to initialize Tor onion connection.')
+        return
+      }
+    }
+
     roomKeyRef.current = key
     const invite = `${code}:${toB64(key)}`
     activeRoomRef.current = { code, key, handle, invite }
@@ -487,6 +518,11 @@ export default function DarkRoomPanel({ onClose }: DarkRoomPanelProps) {
 
     ws.onerror = () => {
       setJoining(false)
+      if (phase === 'lobby') {
+        setLobbyError(
+          'Failed to reach Tor sanctum server. The Tor circuit may still be negotiating or the server is unavailable.'
+        )
+      }
       ws.close()
     }
   }
@@ -855,17 +891,22 @@ export default function DarkRoomPanel({ onClose }: DarkRoomPanelProps) {
         {/* Header */}
         <div className="darkroom-header" style={S.header}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <span style={S.headerIcon}>⬡</span>
+            <ChakravyuhEmblem size={22} animated={true} />
             <span id="darkroom-title" style={S.headerTitle}>
-              GHOST DARK ROOM
+              <span style={{ color: '#f5b942' }}>MAYA</span>
+              <span style={{ color: '#38bdf8' }}>SABHA</span>
             </span>
-            <span style={S.headerBadge}>E2E ENCRYPTED · EPHEMERAL</span>
+            <span style={S.headerBadge}>E2E ENCRYPTED · TOR ONION · EPHEMERAL</span>
           </div>
           <button
+            type="button"
             className="no-drag"
-            onClick={requestClose}
+            onClick={(e) => {
+              e.stopPropagation()
+              requestClose(e)
+            }}
             style={S.closeBtn}
-            aria-label="Close Dark Room"
+            aria-label="Close Mayasabha"
           >
             ✕
           </button>
@@ -877,9 +918,9 @@ export default function DarkRoomPanel({ onClose }: DarkRoomPanelProps) {
             <div style={S.setupBox}>
               <div style={S.setupTitle}>SERVER UNAVAILABLE</div>
               <div style={S.setupDesc}>
-                Dark Room server configuration is missing.
+                Mayasabha server configuration is missing.
                 <br />
-                Please reinstall Ghost Browser to restore it.
+                Please reinstall Chakravyuh to restore it.
               </div>
             </div>
           </div>
@@ -889,8 +930,8 @@ export default function DarkRoomPanel({ onClose }: DarkRoomPanelProps) {
         {phase === 'connecting-tor' && (
           <div style={S.centered}>
             <div style={S.setupBox}>
-              <div style={{ marginBottom: 16 }}>
-                <div style={S.torIcon}>⬡</div>
+              <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 16 }}>
+                <ChakravyuhEmblem size={52} animated={true} />
               </div>
               {torError ? (
                 <>
@@ -906,8 +947,8 @@ export default function DarkRoomPanel({ onClose }: DarkRoomPanelProps) {
                   <div style={S.progressTrack}>
                     <div style={{ ...S.progressFill, width: `${torProgress}%` }} />
                   </div>
-                  <div style={{ fontSize: 11, color: 'var(--color-text-muted)', marginTop: 8 }}>
-                    Connecting to Tor network anonymously...
+                  <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 8, textAlign: 'center' }}>
+                    Establishing encrypted tunnel through Tor onion routing...
                   </div>
                 </>
               )}
@@ -918,18 +959,19 @@ export default function DarkRoomPanel({ onClose }: DarkRoomPanelProps) {
         {/* ── Phase: lobby (create / join) ── */}
         {phase === 'lobby' && (
           <div style={S.centered}>
-            <div style={{ ...S.setupBox, width: 400 }}>
-              <div style={S.setupTitle}>ENTER DARK ROOM</div>
+            <div style={{ ...S.setupBox, width: 420 }}>
+              <div style={S.setupTitle}>MAYASABHA SANCTUM</div>
+              <div style={S.setupDesc}>The Illusory Chamber of Anonymous Communications</div>
               <div style={S.field}>
                 <label style={S.label}>
                   YOUR HANDLE{' '}
-                  <span style={{ color: 'var(--color-accent)', fontSize: 9 }}>
+                  <span style={{ color: '#f5b942', fontSize: 9 }}>
                     · derived from your key
                   </span>
                 </label>
                 <input
                   style={S.input}
-                  placeholder="ghost-XXXX"
+                  placeholder="maya-XXXX"
                   value={handleInput}
                   onChange={(e) => setHandleInput(e.target.value)}
                   maxLength={20}
@@ -939,7 +981,7 @@ export default function DarkRoomPanel({ onClose }: DarkRoomPanelProps) {
 
               {savedRooms.length > 0 && (
                 <div style={S.savedRooms}>
-                  <div style={S.label}>YOUR ROOMS</div>
+                  <div style={S.label}>SAVED SANCTUMS</div>
                   {savedRooms.map((room) => (
                     <button
                       key={room.code}
@@ -947,11 +989,11 @@ export default function DarkRoomPanel({ onClose }: DarkRoomPanelProps) {
                       onClick={() => rejoinSavedRoom(room)}
                       disabled={joining}
                     >
-                      <span>{room.code}</span>
+                      <span style={{ color: '#f5b942' }}>{room.code}</span>
                       <small>Last active {new Date(room.lastActiveAt).toLocaleDateString()}</small>
                     </button>
                   ))}
-                  <div style={S.retentionNote}>Messages reset automatically after 30 days.</div>
+                  <div style={S.retentionNote}>Sanctum messages reset automatically after 30 days.</div>
                 </div>
               )}
 
@@ -964,7 +1006,7 @@ export default function DarkRoomPanel({ onClose }: DarkRoomPanelProps) {
                 onClick={handleCreate}
                 disabled={joining}
               >
-                {joining ? 'Connecting...' : 'Create new room'}
+                {joining ? 'Opening Sanctum...' : 'Create New Sanctum'}
               </button>
 
               <div style={S.dividerLine}>— or join existing —</div>
@@ -989,7 +1031,7 @@ export default function DarkRoomPanel({ onClose }: DarkRoomPanelProps) {
                 onClick={handleJoin}
                 disabled={joining}
               >
-                {joining ? 'Connecting...' : 'Join room'}
+                {joining ? 'Connecting...' : 'Enter Sanctum'}
               </button>
 
               {lobbyError && <div style={S.errorMsg}>{lobbyError}</div>}
@@ -1171,125 +1213,150 @@ export default function DarkRoomPanel({ onClose }: DarkRoomPanelProps) {
 const S: Record<string, React.CSSProperties> = {
   overlay: {
     position: 'fixed',
-    inset: 0,
-    zIndex: 500,
-    display: 'flex',
-    alignItems: 'stretch',
-    justifyContent: 'flex-end',
-    pointerEvents: 'none',
-    background: 'transparent'
-  },
-  panel: {
+    top: 96,
+    right: 0,
+    bottom: 0,
     width: 'min(620px, 46vw)',
-    height: '100%',
-    background: 'var(--color-bg-secondary, #1a1a1f)',
-    borderLeft: '1px solid var(--color-border-subtle)',
+    zIndex: 200,
     display: 'flex',
     flexDirection: 'column',
     pointerEvents: 'all',
-    boxShadow: '-8px 0 32px rgba(0,0,0,0.5)'
+    background: 'transparent'
+  },
+  panel: {
+    width: '100%',
+    height: '100%',
+    background: 'rgba(8, 12, 28, 0.96)',
+    borderLeft: '1px solid rgba(96, 165, 250, 0.22)',
+    borderTop: 'none',
+    borderRight: 'none',
+    borderBottom: 'none',
+    borderRadius: 0,
+    display: 'flex',
+    flexDirection: 'column',
+    overflow: 'hidden',
+    boxShadow: '-16px 0 44px rgba(0, 0, 0, 0.65), 0 0 24px rgba(37, 99, 235, 0.15)',
+    backdropFilter: 'blur(32px) saturate(160%)',
+    position: 'relative',
+    pointerEvents: 'all'
   },
   header: {
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'space-between',
-    padding: '12px 16px',
-    borderBottom: '1px solid var(--color-border-subtle)',
-    background: 'var(--color-bg-primary, #141414)',
+    padding: '14px 20px',
+    borderBottom: '1px solid rgba(96, 165, 250, 0.14)',
+    background: 'rgba(11, 17, 38, 0.92)',
     flexShrink: 0
   },
   headerIcon: {
     fontSize: 16,
-    color: 'var(--color-accent)'
+    color: '#f5b942'
   },
   headerTitle: {
-    fontSize: 13,
-    fontWeight: 600,
+    fontSize: 13.5,
+    fontWeight: 800,
     letterSpacing: 2,
-    color: 'var(--color-text-primary)',
-    fontFamily: 'monospace'
+    color: '#f8fafc',
+    fontFamily: "'SF Mono', monospace"
   },
   headerBadge: {
-    fontSize: 10,
-    color: 'var(--color-text-muted)',
-    letterSpacing: 1,
-    fontFamily: 'monospace'
+    fontSize: 9.5,
+    color: '#93c5fd',
+    letterSpacing: 1.2,
+    fontFamily: "'SF Mono', monospace",
+    padding: '3px 8px',
+    borderRadius: 6,
+    background: 'rgba(56, 189, 248, 0.1)',
+    border: '1px solid rgba(56, 189, 248, 0.2)'
   },
   closeBtn: {
-    background: 'none',
-    border: 'none',
-    color: 'var(--color-text-muted)',
+    background: 'rgba(255, 255, 255, 0.08)',
+    border: '1px solid rgba(255, 255, 255, 0.14)',
+    color: '#cbd5e1',
     cursor: 'pointer',
     fontSize: 14,
-    padding: '4px 8px',
-    borderRadius: 6
+    width: 32,
+    height: 32,
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 8,
+    transition: 'all 0.2s ease'
   },
   centered: {
     flex: 1,
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'center',
-    padding: 24
+    padding: 28
   },
   setupBox: {
-    width: 340,
+    width: 380,
     display: 'flex',
     flexDirection: 'column',
-    gap: 12
+    gap: 14,
+    background: 'rgba(12, 19, 44, 0.7)',
+    border: '1px solid rgba(96, 165, 250, 0.16)',
+    padding: 24,
+    borderRadius: 16,
+    boxShadow: '0 16px 40px rgba(0, 0, 0, 0.35)'
   },
   setupTitle: {
-    fontSize: 13,
-    fontWeight: 700,
+    fontSize: 14,
+    fontWeight: 800,
     letterSpacing: 2,
-    color: 'var(--color-text-primary)',
-    fontFamily: 'monospace',
-    marginBottom: 4
+    color: '#f5b942',
+    fontFamily: "'SF Mono', monospace",
+    textAlign: 'center'
   },
   setupDesc: {
     fontSize: 12,
-    color: 'var(--color-text-muted)',
-    lineHeight: 1.6
+    color: '#94a3b8',
+    lineHeight: 1.5,
+    textAlign: 'center'
   },
   torIcon: {
     fontSize: 32,
-    color: 'var(--color-accent)',
-    textAlign: 'center',
-    animation: 'spin 4s linear infinite'
+    color: '#f5b942',
+    textAlign: 'center'
   },
   progressTrack: {
-    height: 4,
-    background: 'var(--color-border-subtle)',
-    borderRadius: 2,
+    height: 6,
+    background: 'rgba(15, 23, 50, 0.8)',
+    border: '1px solid rgba(96, 165, 250, 0.2)',
+    borderRadius: 9999,
     overflow: 'hidden',
     marginTop: 8
   },
   progressFill: {
     height: '100%',
-    background: 'var(--color-accent)',
-    borderRadius: 2,
-    transition: 'width 0.4s ease'
+    background: 'linear-gradient(90deg, #f5b942, #38bdf8)',
+    borderRadius: 9999,
+    transition: 'width 0.4s ease',
+    boxShadow: '0 0 12px rgba(245, 185, 66, 0.5)'
   },
   field: {
     display: 'flex',
     flexDirection: 'column',
-    gap: 5
+    gap: 6
   },
   label: {
-    fontSize: 11,
-    color: 'var(--color-text-muted)',
-    letterSpacing: 1,
-    fontFamily: 'monospace'
+    fontSize: 10.5,
+    color: '#94a3b8',
+    letterSpacing: 1.2,
+    fontFamily: "'SF Mono', monospace"
   },
   savedRooms: {
     display: 'flex',
     flexDirection: 'column',
     gap: 6,
     padding: 10,
-    maxHeight: 190,
+    maxHeight: 180,
     overflowY: 'auto',
-    background: 'var(--color-bg-primary, #141414)',
-    border: '1px solid var(--color-border-subtle)',
-    borderRadius: 8
+    background: 'rgba(9, 14, 32, 0.8)',
+    border: '1px solid rgba(96, 165, 250, 0.12)',
+    borderRadius: 10
   },
   savedRoomButton: {
     display: 'flex',
@@ -1297,88 +1364,94 @@ const S: Record<string, React.CSSProperties> = {
     justifyContent: 'space-between',
     gap: 10,
     width: '100%',
-    padding: '9px 10px',
-    border: '1px solid var(--color-border-subtle)',
-    borderRadius: 6,
-    background: 'var(--color-bg-secondary, #19191f)',
-    color: 'var(--color-text-primary)',
+    padding: '9px 12px',
+    border: '1px solid rgba(96, 165, 250, 0.12)',
+    borderRadius: 8,
+    background: 'rgba(15, 23, 52, 0.7)',
+    color: '#f8fafc',
     cursor: 'pointer',
-    fontFamily: 'monospace',
-    textAlign: 'left'
+    fontFamily: "'SF Mono', monospace",
+    textAlign: 'left',
+    transition: 'all 0.2s ease'
   },
   retentionNote: {
-    color: 'var(--color-text-muted)',
+    color: '#64748b',
     fontSize: 10,
-    paddingTop: 2
+    paddingTop: 2,
+    textAlign: 'center'
   },
   input: {
-    background: 'var(--color-bg-primary, #141414)',
-    border: '1px solid var(--color-border-subtle)',
-    borderRadius: 6,
-    color: 'var(--color-text-primary)',
-    padding: '8px 10px',
+    background: 'rgba(9, 14, 32, 0.8)',
+    border: '1px solid rgba(96, 165, 250, 0.18)',
+    borderRadius: 9,
+    color: '#f8fafc',
+    padding: '10px 12px',
     fontSize: 13,
-    fontFamily: 'monospace',
+    fontFamily: "'SF Mono', monospace",
     outline: 'none',
     width: '100%',
     boxSizing: 'border-box'
   },
   btnPrimary: {
-    background: 'var(--color-accent)',
+    background: 'linear-gradient(135deg, #ffd369 0%, #f5b942 50%, #e59819 100%)',
     border: 'none',
-    borderRadius: 6,
-    color: '#000',
-    padding: '9px 14px',
+    borderRadius: 9,
+    color: '#060913',
+    padding: '11px 16px',
+    fontSize: 13,
+    fontWeight: 700,
+    cursor: 'pointer',
+    width: '100%',
+    boxShadow: '0 0 16px rgba(245, 185, 66, 0.35)',
+    transition: 'all 0.2s ease'
+  },
+  btnSecondary: {
+    background: 'rgba(15, 23, 52, 0.7)',
+    border: '1px solid rgba(96, 165, 250, 0.24)',
+    borderRadius: 9,
+    color: '#f8fafc',
+    padding: '11px 16px',
     fontSize: 13,
     fontWeight: 600,
     cursor: 'pointer',
-    width: '100%'
-  },
-  btnSecondary: {
-    background: 'transparent',
-    border: '1px solid var(--color-border-medium, #333)',
-    borderRadius: 6,
-    color: 'var(--color-text-primary)',
-    padding: '9px 14px',
-    fontSize: 13,
-    cursor: 'pointer',
-    width: '100%'
+    width: '100%',
+    transition: 'all 0.2s ease'
   },
   btnSmall: {
-    background: 'transparent',
-    border: '1px solid var(--color-border-subtle)',
-    borderRadius: 5,
-    color: 'var(--color-text-muted)',
-    padding: '4px 10px',
+    background: 'rgba(15, 23, 52, 0.6)',
+    border: '1px solid rgba(96, 165, 250, 0.16)',
+    borderRadius: 6,
+    color: '#93c5fd',
+    padding: '5px 12px',
     fontSize: 11,
     cursor: 'pointer',
-    fontFamily: 'monospace'
+    fontFamily: "'SF Mono', monospace"
   },
   btnDanger: {
-    background: 'transparent',
-    border: '1px solid var(--color-error, #ff4466)',
-    borderRadius: 6,
-    color: 'var(--color-error, #ff4466)',
+    background: 'rgba(239, 68, 68, 0.1)',
+    border: '1px solid rgba(239, 68, 68, 0.3)',
+    borderRadius: 8,
+    color: '#f87171',
     padding: '8px 14px',
-    fontSize: 12,
+    fontSize: 11.5,
     cursor: 'pointer',
     width: '100%',
-    fontFamily: 'monospace',
+    fontFamily: "'SF Mono', monospace",
     letterSpacing: 1
   },
   dividerLine: {
     fontSize: 11,
-    color: 'var(--color-text-muted)',
+    color: '#64748b',
     textAlign: 'center',
     margin: '4px 0'
   },
   errorMsg: {
     fontSize: 12,
-    color: 'var(--color-error, #ff4466)',
-    padding: '6px 10px',
-    border: '1px solid var(--color-error, #ff4466)',
-    borderRadius: 5,
-    background: 'rgba(255,68,102,0.06)'
+    color: '#f87171',
+    padding: '8px 12px',
+    border: '1px solid rgba(239, 68, 68, 0.4)',
+    borderRadius: 8,
+    background: 'rgba(239, 68, 68, 0.1)'
   },
 
   // Chat layout
@@ -1388,9 +1461,10 @@ const S: Record<string, React.CSSProperties> = {
     overflow: 'hidden'
   },
   chatSidebar: {
-    width: 180,
-    borderRight: '1px solid var(--color-border-subtle)',
-    padding: 14,
+    width: 200,
+    borderRight: '1px solid rgba(96, 165, 250, 0.14)',
+    background: 'rgba(9, 14, 32, 0.6)',
+    padding: 16,
     display: 'flex',
     flexDirection: 'column',
     overflow: 'hidden',
@@ -1399,29 +1473,30 @@ const S: Record<string, React.CSSProperties> = {
   sideSection: {
     marginBottom: 16,
     paddingBottom: 16,
-    borderBottom: '1px solid var(--color-border-subtle)'
+    borderBottom: '1px solid rgba(96, 165, 250, 0.1)'
   },
   sideLabel: {
     fontSize: 10,
-    color: 'var(--color-text-muted)',
-    letterSpacing: 1,
-    fontFamily: 'monospace',
-    marginBottom: 5
+    color: '#64748b',
+    letterSpacing: 1.2,
+    fontFamily: "'SF Mono', monospace",
+    marginBottom: 6
   },
   sideValue: {
     fontSize: 12,
-    color: 'var(--color-accent)',
-    fontFamily: 'monospace',
-    wordBreak: 'break-all'
+    color: '#f5b942',
+    fontFamily: "'SF Mono', monospace",
+    wordBreak: 'break-all',
+    fontWeight: 600
   },
   connectionStatus: {
     display: 'flex',
     alignItems: 'center',
     gap: 6,
     marginTop: 7,
-    color: 'var(--color-text-muted)',
-    fontSize: 10,
-    fontFamily: 'monospace'
+    color: '#94a3b8',
+    fontSize: 10.5,
+    fontFamily: "'SF Mono', monospace"
   },
   connectionDot: {
     width: 7,

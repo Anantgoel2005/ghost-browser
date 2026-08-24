@@ -1,5 +1,5 @@
 appId: com.electron.app
-productName: ghost-browser
+productName: Chakravyuh
 directories:
   buildResources: build
 files:
@@ -20,7 +20,7 @@ extraResources:
       - '**/*'
 
 win:
-  executableName: ghost-browser
+  executableName: chakravyuh
   signAndEditExecutable: false
   target:
     - nsis

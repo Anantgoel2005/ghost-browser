@@ -94,16 +94,16 @@ export default function CommandPalette() {
         ['undo restore history']
       ),
       item(
-        'dark-room',
-        'Open Dark Room',
-        `${rooms.length} saved ${rooms.length === 1 ? 'room' : 'rooms'} · encrypted chat`,
+        'mayasabha',
+        'Open Mayasabha (Secret Sanctum)',
+        `${rooms.length} saved ${rooms.length === 1 ? 'sanctum' : 'sanctums'} · encrypted chat`,
         'Quick actions',
         '◇',
         () => {
           if (!state.darkRoomOpen) dispatch({ type: 'TOGGLE_DARK_ROOM' })
         },
         undefined,
-        ['chat tor private messages']
+        ['mayasabha darkroom chat tor private messages encrypted']
       ),
       item(
         'split',
@@ -289,15 +289,15 @@ export default function CommandPalette() {
       results.push(
         item(
           `room-${room.code}`,
-          `Dark Room ${room.code}`,
+          `Mayasabha ${room.code}`,
           `Last active ${new Date(room.lastActiveAt).toLocaleDateString()}`,
-          'Dark Room',
+          'Mayasabha',
           '◇',
           () => {
             if (!state.darkRoomOpen) dispatch({ type: 'TOGGLE_DARK_ROOM' })
           },
           undefined,
-          [room.code, room.handle, 'chat room message']
+          [room.code, room.handle, 'chat room message mayasabha']
         )
       )
     )
@@ -313,7 +313,7 @@ export default function CommandPalette() {
             (scope === 'tabs' && ['Open tabs', 'Recent history'].includes(entry.category)) ||
             (scope === 'bookmarks' && entry.category === 'Bookmarks') ||
             (scope === 'actions' &&
-              !['Open tabs', 'Recent history', 'Bookmarks', 'Dark Room'].includes(entry.category))
+              !['Open tabs', 'Recent history', 'Bookmarks', 'Mayasabha'].includes(entry.category))
         )
         .map((entry, order) => ({
           entry,

@@ -545,7 +545,7 @@ app.whenReady().then(async () => {
   app.setAccessibilitySupportEnabled(true)
   // Initialize persistent logging FIRST — all console.log calls are now saved to disk
   initLogger()
-  console.log(`[Ghost Browser] Log file: ${getLogFilePath()}`)
+  console.log(`[Chakravyuh] Log file: ${getLogFilePath()}`)
 
   // Deny sensitive browser capabilities unless Ghost explicitly provides a
   // user-facing grant flow. Keep only ordinary fullscreen and sanitized copy.

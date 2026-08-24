@@ -1,6 +1,8 @@
 import { useState, useRef, useEffect } from 'react'
 import { useBrowser } from '../../context/BrowserContext'
 import { trapFocus } from '../../utils/focusTrap'
+import ChakravyuhEmblem from '../common/ChakravyuhEmblem'
+import CosmicBrahmandBackground from '../common/CosmicBrahmandBackground'
 
 // ── Pixel-art style minimal shortcut icons ──
 function PixelIcon({ name, color }: { name: string; color: string }) {
@@ -139,21 +141,7 @@ function PixelIcon({ name, color }: { name: string; color: string }) {
   )
 }
 
-// GHOST PROJECTS logo for landing page
-function GhostProjectsLogo() {
-  return (
-    <svg width="26" height="16" viewBox="0 0 28 18" fill="none">
-      <path
-        d="M1 9s5-7 13-7 13 7 13 7-5 7-13 7S1 9 1 9z"
-        stroke="var(--color-text-primary)"
-        strokeWidth="2.2"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      <circle cx="14" cy="9" r="4.2" fill="var(--color-text-primary)" />
-    </svg>
-  )
-}
+
 
 const getShortcutColor = (url: string): string => {
   try {
@@ -194,18 +182,10 @@ const getShortcutIcon = (title: string, url: string): string => {
   }
 }
 
-// Ghost mini icon for footer
-function GhostMiniIcon() {
-  return (
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
-      <circle cx="12" cy="12" r="6" fill="none" stroke="var(--color-accent)" strokeWidth="1.5" />
-      <circle cx="12" cy="12" r="2.5" fill="var(--color-accent)" />
-    </svg>
-  )
-}
+
 
 export default function TabArea() {
-  const { state, createNewTab, navigateTo, addShortcut, removeShortcut } = useBrowser()
+  const { state, dispatch, createNewTab, navigateTo, addShortcut, removeShortcut } = useBrowser()
   const hasTabs = state.tabs.length > 0
   const [searchValue, setSearchValue] = useState('')
   const searchRef = useRef<HTMLInputElement>(null)
@@ -303,49 +283,97 @@ export default function TabArea() {
 
   return (
     <div className="newtab-surface flex-1 flex items-center justify-center animate-fade-in relative">
-      {/* Top Left Logo (GHOST PROJECTS) */}
-      <div className="absolute top-6 left-8 flex items-center gap-2.5 select-none opacity-80 hover:opacity-100 transition-opacity duration-200">
-        <GhostProjectsLogo />
+      {/* Immersive Cosmic Brahmand Universe Background */}
+      <CosmicBrahmandBackground />
+
+      {/* Top Left Logo (CHAKRAVYUH) */}
+      <div className="absolute top-6 left-8 flex items-center gap-3 select-none opacity-90 hover:opacity-100 transition-all duration-300 z-10">
+        <ChakravyuhEmblem size={28} animated={true} />
         <div className="flex flex-col">
           <span
             style={{
-              fontSize: 12,
+              fontSize: 13,
               fontWeight: 800,
-              color: 'var(--color-text-primary)',
-              letterSpacing: '0.12em',
-              lineHeight: 1
+              color: '#f5b942',
+              letterSpacing: '0.14em',
+              lineHeight: 1,
+              textShadow: '0 0 14px rgba(245, 185, 66, 0.4)'
             }}
           >
-            GHOST
+            CHAKRA
           </span>
           <span
             style={{
-              fontSize: 8.5,
-              fontWeight: 600,
-              color: 'var(--color-text-muted)',
-              letterSpacing: '0.08em',
+              fontSize: 9,
+              fontWeight: 700,
+              color: '#38bdf8',
+              letterSpacing: '0.12em',
               lineHeight: 1,
-              marginTop: 1
+              marginTop: 2,
+              textShadow: '0 0 10px rgba(56, 189, 248, 0.4)'
             }}
           >
-            PROJECTS
+            VYUH
           </span>
         </div>
       </div>
+
+      {/* Top Right Mayasabha Sanctum Launch Button */}
+      <button
+        onClick={() => dispatch({ type: 'TOGGLE_DARK_ROOM' })}
+        className="absolute top-6 right-8 flex items-center gap-2.5 px-3.5 py-2 rounded-xl cursor-pointer select-none transition-all duration-300 z-10 hover:scale-105 active:scale-95"
+        style={{
+          background: 'linear-gradient(135deg, rgba(245, 185, 66, 0.16), rgba(56, 189, 248, 0.08))',
+          border: '1px solid rgba(245, 185, 66, 0.38)',
+          boxShadow: '0 0 16px rgba(245, 185, 66, 0.15)',
+          backdropFilter: 'blur(12px)'
+        }}
+        title="Open Mayasabha (मयसभा) — Anonymous E2E Encrypted Sanctum via Tor"
+      >
+        <svg width="15" height="15" viewBox="0 0 16 16" fill="none" style={{ color: '#f5b942' }}>
+          <path
+            d="M8 1.5L14 4.5V11.5L8 14.5L2 11.5V4.5L8 1.5Z"
+            stroke="currentColor"
+            strokeWidth="1.2"
+            strokeLinejoin="round"
+          />
+          <path
+            d="M8 4L11.5 6V10L8 12L4.5 10V6L8 4Z"
+            stroke="currentColor"
+            strokeWidth="1"
+            strokeDasharray="2 1.5"
+            opacity="0.85"
+          />
+          <circle cx="8" cy="8" r="1.5" fill="currentColor" />
+        </svg>
+        <span
+          style={{
+            fontSize: 11.5,
+            fontWeight: 700,
+            color: '#f5b942',
+            letterSpacing: '0.08em',
+            textShadow: '0 0 10px rgba(245, 185, 66, 0.4)'
+          }}
+        >
+          MAYASABHA (मयसभा)
+        </span>
+      </button>
+
       <div className="newtab-content flex flex-col items-center gap-8" style={{ maxWidth: 720 }}>
-        <div className="nexus-hero" aria-label="Ghost Nexus private workspace">
+        <div className="nexus-hero" aria-label="Chakravyuh private workspace">
           <div className="nexus-orbit" aria-hidden="true">
             <span className="nexus-orbit-ring nexus-orbit-ring-a" />
             <span className="nexus-orbit-ring nexus-orbit-ring-b" />
+            <span className="nexus-orbit-ring nexus-orbit-ring-c" />
             <span className="nexus-orbit-core">
-              <GhostProjectsLogo />
+              <ChakravyuhEmblem size={44} animated={true} />
             </span>
           </div>
           <div className="nexus-kicker">
-            <span className="nexus-status-dot" /> PRIVATE WORKSPACE ONLINE
+            <span className="nexus-status-dot" /> DURBHEDYA VYUH ACTIVE
           </div>
-          <h1>Move through the web unseen.</h1>
-          <p>A focused, private command center built around your browsing flow.</p>
+          <h1>अदृश्यं चरसि लोके।</h1>
+          <p>You move through the world, unseen.</p>
         </div>
 
         {/* Search Bar */}
@@ -473,34 +501,34 @@ export default function TabArea() {
         <div className="flex items-center gap-4" style={{ marginTop: 12 }}>
           <span
             style={{
-              fontSize: 11,
-              fontWeight: 500,
-              letterSpacing: '0.3em',
-              color: 'var(--color-text-muted)',
+              fontSize: 10.5,
+              fontWeight: 600,
+              letterSpacing: '0.28em',
+              color: '#94a3b8',
               textTransform: 'uppercase'
             }}
           >
             Fast
           </span>
-          <span style={{ color: 'var(--color-accent)', fontSize: 8, opacity: 0.6 }}>•</span>
+          <span style={{ color: '#f5b942', fontSize: 9, opacity: 0.85 }}>•</span>
           <span
             style={{
-              fontSize: 11,
-              fontWeight: 500,
-              letterSpacing: '0.3em',
-              color: 'var(--color-text-muted)',
+              fontSize: 10.5,
+              fontWeight: 600,
+              letterSpacing: '0.28em',
+              color: '#94a3b8',
               textTransform: 'uppercase'
             }}
           >
             Private
           </span>
-          <span style={{ color: 'var(--color-accent)', fontSize: 8, opacity: 0.6 }}>•</span>
+          <span style={{ color: '#38bdf8', fontSize: 9, opacity: 0.85 }}>•</span>
           <span
             style={{
-              fontSize: 11,
-              fontWeight: 500,
-              letterSpacing: '0.3em',
-              color: 'var(--color-text-muted)',
+              fontSize: 10.5,
+              fontWeight: 600,
+              letterSpacing: '0.28em',
+              color: '#94a3b8',
               textTransform: 'uppercase'
             }}
           >
@@ -508,9 +536,9 @@ export default function TabArea() {
           </span>
         </div>
 
-        {/* Ghost mini icon at bottom */}
-        <div style={{ marginTop: 4, opacity: 0.6 }}>
-          <GhostMiniIcon />
+        {/* Chakravyuh mini icon at bottom */}
+        <div style={{ marginTop: 4, opacity: 0.75 }}>
+          <ChakravyuhEmblem size={18} />
         </div>
       </div>
 
@@ -572,32 +600,33 @@ export default function TabArea() {
           </form>
         </div>
       )}
-      {/* Bottom Left Ghost ID Box */}
+      {/* Bottom Left Vyuh ID Box */}
       <div
-        className="absolute bottom-6 left-8 select-none flex items-center gap-2 px-3 py-1.5 rounded-md"
+        className="absolute bottom-6 left-8 select-none flex items-center gap-2 px-3 py-1.5 rounded-lg"
         style={{
-          background: 'rgba(255, 255, 255, 0.02)',
-          border: '1px solid rgba(255, 255, 255, 0.04)',
-          backdropFilter: 'blur(10px)',
-          WebkitBackdropFilter: 'blur(10px)'
+          background: 'rgba(12, 19, 43, 0.7)',
+          border: '1px solid rgba(96, 165, 250, 0.16)',
+          boxShadow: '0 4px 16px rgba(0, 0, 0, 0.25)',
+          backdropFilter: 'blur(12px)',
+          WebkitBackdropFilter: 'blur(12px)'
         }}
       >
         <span
           style={{
             fontSize: 9,
             fontWeight: 800,
-            color: 'var(--color-accent)',
-            letterSpacing: '0.08em'
+            color: '#f5b942',
+            letterSpacing: '0.1em'
           }}
         >
-          GHOST ID:
+          VYUH ID:
         </span>
         <span
           style={{
             fontFamily: "'SF Mono', monospace",
             fontSize: 10.5,
             fontWeight: 600,
-            color: 'var(--color-text-muted)',
+            color: '#38bdf8',
             letterSpacing: '0.04em'
           }}
         >
@@ -616,7 +645,7 @@ export default function TabArea() {
           opacity: 0.4
         }}
       >
-        Ghost Browser v1.1.0
+        Chakravyuh v1.1.0
       </div>
     </div>
   )

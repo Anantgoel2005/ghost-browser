@@ -1,22 +1,7 @@
 import { useRef, useEffect, useState } from 'react'
 import { useBrowser } from '../../context/BrowserContext'
 import { motion, AnimatePresence, useReducedMotion } from 'framer-motion'
-
-// Ghost Browser logo icon — a stylized eye outline
-function GhostLogo() {
-  return (
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
-      <path
-        d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"
-        stroke="var(--color-accent)"
-        strokeWidth="2.2"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      <circle cx="12" cy="12" r="3.2" fill="var(--color-accent)" />
-    </svg>
-  )
-}
+import ChakravyuhEmblem from '../common/ChakravyuhEmblem'
 
 export default function TopTabBar() {
   const {
@@ -181,23 +166,26 @@ export default function TopTabBar() {
         paddingRight: isMac ? 8 : 0
       }}
     >
-      {/* Ghost Browser Logo + Brand */}
+      {/* Chakravyuh Logo + Brand */}
       <div
         className="browser-brand no-drag flex items-center gap-2 mr-3 cursor-default select-none"
         style={{ flexShrink: 0 }}
       >
-        <GhostLogo />
-        <span
-          style={{
-            fontSize: 14,
-            fontWeight: 700,
-            color: 'var(--color-accent)',
-            letterSpacing: '0.02em',
-            lineHeight: 1
-          }}
-        >
-          GHOST <span className="browser-brand-edition">NEXUS</span>
-        </span>
+        <ChakravyuhEmblem size={20} animated={true} />
+        <div className="flex items-center tracking-wider text-xs font-extrabold uppercase">
+          <span style={{ color: '#f5b942', textShadow: '0 0 12px rgba(245, 185, 66, 0.4)' }}>
+            CHAKRA
+          </span>
+          <span
+            style={{
+              color: '#38bdf8',
+              marginLeft: 2,
+              textShadow: '0 0 12px rgba(56, 189, 248, 0.4)'
+            }}
+          >
+            VYUH
+          </span>
+        </div>
       </div>
       {/* Vertical Separator for spacing/aesthetic gap */}
       <div

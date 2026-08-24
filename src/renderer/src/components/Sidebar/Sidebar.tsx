@@ -5,23 +5,24 @@ import SidebarSection from './SidebarSection'
 import SidebarTab from './SidebarTab'
 import { motion, useReducedMotion } from 'framer-motion'
 
-// Dark Room icon — hexagon with ghost silhouette
-function DarkRoomIcon() {
+// Mayasabha icon — mystic portal/gate emblem
+function MayasabhaIcon() {
   return (
-    <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
+    <svg width="15" height="15" viewBox="0 0 16 16" fill="none">
       <path
-        d="M7 1.5L12 4.25v5.5L7 12.5 2 9.75v-5.5L7 1.5Z"
+        d="M8 1.5L14 4.5V11.5L8 14.5L2 11.5V4.5L8 1.5Z"
         stroke="currentColor"
-        strokeWidth="1.1"
+        strokeWidth="1.2"
         strokeLinejoin="round"
       />
-      <circle cx="7" cy="6.5" r="1.5" fill="currentColor" opacity="0.7" />
       <path
-        d="M4.5 10c0-1.38 1.12-2.5 2.5-2.5s2.5 1.12 2.5 2.5"
+        d="M8 4L11.5 6V10L8 12L4.5 10V6L8 4Z"
         stroke="currentColor"
         strokeWidth="1"
-        strokeLinecap="round"
+        strokeDasharray="2 1.5"
+        opacity="0.8"
       />
+      <circle cx="8" cy="8" r="1.5" fill="currentColor" />
     </svg>
   )
 }
@@ -128,6 +129,24 @@ export default function Sidebar() {
               strokeLinejoin="round"
             />
           </svg>
+        </button>
+
+        {/* Mayasabha Top Icon Button (Collapsed) */}
+        <button
+          onClick={() => dispatch({ type: 'TOGGLE_DARK_ROOM' })}
+          className="nav-btn"
+          style={{
+            width: 32,
+            height: 32,
+            marginTop: 4,
+            background: darkRoomOpen ? 'rgba(245, 185, 66, 0.15)' : 'transparent',
+            color: darkRoomOpen ? '#f5b942' : 'var(--color-text-secondary)',
+            border: darkRoomOpen ? '1px solid rgba(245, 185, 66, 0.35)' : '1px solid transparent',
+            borderRadius: 8
+          }}
+          title="Mayasabha (मयसभा) — Anonymous E2E Encrypted Sanctum via Tor"
+        >
+          <MayasabhaIcon />
         </button>
 
         {/* Pinned tab icons */}
@@ -238,6 +257,68 @@ export default function Sidebar() {
             </svg>
           </button>
         </div>
+      </div>
+
+      {/* Mayasabha Sanctum Capsule (Top Navigation) */}
+      <div className="px-2.5 pb-2">
+        <button
+          onClick={() => dispatch({ type: 'TOGGLE_DARK_ROOM' })}
+          className="no-drag flex items-center justify-between w-full px-3 py-2 rounded-[10px] cursor-pointer transition-all duration-200"
+          style={{
+            background: darkRoomOpen
+              ? 'linear-gradient(135deg, rgba(245, 185, 66, 0.18), rgba(56, 189, 248, 0.1))'
+              : 'rgba(255, 255, 255, 0.03)',
+            border: darkRoomOpen
+              ? '1px solid rgba(245, 185, 66, 0.45)'
+              : '1px solid rgba(255, 255, 255, 0.06)',
+            boxShadow: darkRoomOpen ? '0 0 14px rgba(245, 185, 66, 0.15)' : 'none'
+          }}
+          title="Mayasabha (मयसभा) — Anonymous E2E Encrypted Sanctum via Tor"
+        >
+          <div className="flex items-center gap-2.5">
+            <div
+              style={{
+                color: darkRoomOpen ? '#f5b942' : '#38bdf8',
+                display: 'grid',
+                placeItems: 'center'
+              }}
+            >
+              <MayasabhaIcon />
+            </div>
+            <div className="flex flex-col text-left">
+              <span
+                style={{
+                  fontSize: 12,
+                  fontWeight: 700,
+                  color: darkRoomOpen ? '#f5b942' : 'var(--color-text-primary)',
+                  letterSpacing: '0.04em',
+                  lineHeight: 1.2
+                }}
+              >
+                Mayasabha (मयसभा)
+              </span>
+              <span
+                style={{
+                  fontSize: 9.5,
+                  fontWeight: 500,
+                  color: 'var(--color-text-tertiary)',
+                  letterSpacing: '0.02em'
+                }}
+              >
+                Anonymous Sanctum • Tor
+              </span>
+            </div>
+          </div>
+          <span
+            style={{
+              width: 7,
+              height: 7,
+              borderRadius: '50%',
+              background: darkRoomOpen ? '#f5b942' : 'rgba(255, 255, 255, 0.2)',
+              boxShadow: darkRoomOpen ? '0 0 8px #f5b942' : 'none'
+            }}
+          />
+        </button>
       </div>
 
       {/* Tab search bar */}
@@ -629,39 +710,6 @@ export default function Sidebar() {
           gap: 2
         }}
       >
-        <button
-          onClick={() => dispatch({ type: 'TOGGLE_DARK_ROOM' })}
-          className="no-drag sidebar-tab flex items-center gap-2.5 w-full px-2.5 py-[7px] rounded-[9px] cursor-pointer"
-          style={
-            darkRoomOpen
-              ? { background: 'var(--color-accent-subtle)', color: 'var(--color-accent)' }
-              : {}
-          }
-          title="Dark Room — Anonymous E2E chat via Tor"
-        >
-          <DarkRoomIcon />
-          <span
-            style={{
-              fontSize: 12,
-              color: darkRoomOpen ? 'var(--color-accent)' : 'var(--color-text-secondary)',
-              fontWeight: 400
-            }}
-          >
-            Dark Room
-          </span>
-          {darkRoomOpen && (
-            <span
-              className="ml-auto"
-              style={{
-                width: 6,
-                height: 6,
-                borderRadius: '50%',
-                background: 'var(--color-accent)',
-                display: 'inline-block'
-              }}
-            />
-          )}
-        </button>
         <button
           onClick={() => dispatch({ type: 'TOGGLE_SETTINGS' })}
           className="no-drag sidebar-tab flex items-center gap-2.5 w-full px-2.5 py-[7px] rounded-[9px] cursor-pointer"

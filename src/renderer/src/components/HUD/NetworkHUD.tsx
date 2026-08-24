@@ -1,4 +1,4 @@
-/** GhostStack Network HUD — toolbar badge */
+/** ShieldStack Network HUD — toolbar badge */
 import { useState, useRef, useEffect } from 'react'
 import NetworkHUDPanel from './NetworkHUDPanel'
 
@@ -38,7 +38,7 @@ export default function NetworkHUD() {
         id="ghoststack-hud-btn"
         onClick={() => setIsOpen(!isOpen)}
         className="nav-btn flex items-center justify-center"
-        title={`GhostStack: ${status?.activeEngine?.toUpperCase()}`}
+        title={`ShieldStack: ${status?.activeEngine?.toUpperCase()}`}
       >
         <div
           style={{

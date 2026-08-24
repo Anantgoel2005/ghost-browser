@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo, useRef, useCallback } from 'react'
+import ChakravyuhEmblem from '../common/ChakravyuhEmblem'
 
 // ── Constellation Node ──
 interface StarNode {
@@ -191,28 +192,32 @@ export default function SplashScreen({ onFinished }: { onFinished: () => void })
         transition: 'opacity 0.6s ease-out'
       }}
     >
-      {/* ── GHOST BROWSER Top Left Branding ── */}
+      {/* ── CHAKRAVYUH Top Left Branding ── */}
       <div
-        className="absolute"
+        className="absolute flex items-center gap-2.5"
         style={{
           top: 28,
           left: 32,
           zIndex: 10,
-          opacity: phase === 'out' ? 0 : 0.7,
+          opacity: phase === 'out' ? 0 : 0.85,
           transition: 'opacity 0.5s ease'
         }}
       >
-        <span
-          style={{
-            fontSize: 11,
-            fontWeight: 700,
-            color: '#ffffff',
-            letterSpacing: '0.18em',
-            fontFamily: "'SF Mono', 'Fira Code', monospace"
-          }}
-        >
-          GHOST BROWSER
-        </span>
+        <ChakravyuhEmblem size={24} animated={true} />
+        <div className="flex items-center text-xs font-extrabold tracking-widest uppercase">
+          <span style={{ color: '#f5b942', textShadow: '0 0 12px rgba(245, 185, 66, 0.4)' }}>
+            CHAKRA
+          </span>
+          <span
+            style={{
+              color: '#38bdf8',
+              marginLeft: 2,
+              textShadow: '0 0 12px rgba(56, 189, 248, 0.4)'
+            }}
+          >
+            VYUH
+          </span>
+        </div>
       </div>
       {/* ── Nebula Canvas ── */}
       <canvas
@@ -316,7 +321,7 @@ export default function SplashScreen({ onFinished }: { onFinished: () => void })
               cx="100"
               cy="100"
               r="90"
-              stroke="rgba(124, 108, 255, 0.2)"
+              stroke="rgba(230, 168, 23, 0.2)"
               strokeWidth="1"
               strokeDasharray="3 15"
               style={{
@@ -346,7 +351,7 @@ export default function SplashScreen({ onFinished }: { onFinished: () => void })
               fontWeight: 200,
               color: '#ffffff',
               letterSpacing: '0.08em',
-              textShadow: '0 0 30px rgba(255,255,255,0.15), 0 0 60px rgba(124,108,255,0.18)',
+              textShadow: '0 0 30px rgba(255,255,255,0.15), 0 0 60px rgba(230,168,23,0.18)',
               lineHeight: 1
             }}
           >
@@ -356,7 +361,7 @@ export default function SplashScreen({ onFinished }: { onFinished: () => void })
             style={{
               fontSize: 8,
               fontWeight: 500,
-              color: 'rgba(104, 217, 255, 0.78)',
+              color: 'rgba(230, 168, 23, 0.78)',
               letterSpacing: '0.25em',
               marginTop: 8,
               textTransform: 'uppercase'
@@ -380,7 +385,7 @@ export default function SplashScreen({ onFinished }: { onFinished: () => void })
             width: 140,
             height: 1,
             background:
-              'linear-gradient(90deg, transparent, rgba(124,108,255,0.34), rgba(55,211,255,0.24), transparent)'
+              'linear-gradient(90deg, transparent, rgba(230,168,23,0.34), rgba(240,192,64,0.24), transparent)'
           }}
         />
         <span
@@ -391,7 +396,7 @@ export default function SplashScreen({ onFinished }: { onFinished: () => void })
             fontFamily: "'SF Mono', monospace"
           }}
         >
-          GHOST BROWSER v1.1.0
+          CHAKRAVYUH v1.1.0
         </span>
       </div>
 

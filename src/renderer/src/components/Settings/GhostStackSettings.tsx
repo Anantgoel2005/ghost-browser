@@ -32,7 +32,7 @@ export default function GhostStackSettings() {
       <div className="settings-section-intro">
         <div>
           <h2>Network intelligence</h2>
-          <p>GhostStack automatically selects the safest available route for each connection.</p>
+          <p>ShieldStack automatically selects the safest available route for each connection.</p>
         </div>
         <span
           style={{
