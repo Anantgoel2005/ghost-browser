@@ -6,3 +6,9 @@ out
 .DS_Store
 .eslintcache
 *.log*
+.idea/
+*.iml
+**/.gradle/
+**/build/
+**/local.properties
+apps/android/launch-test*.png
