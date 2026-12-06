@@ -3,7 +3,8 @@ import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import crypto from 'node:crypto';
-import { execSync, execFileSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
+import * as esbuild from 'esbuild';
 
 const ROOT_DIR = process.cwd();
 const RELEASE_DIR = path.join(ROOT_DIR, 'release');
@@ -170,11 +171,16 @@ async function main() {
   fs.writeFileSync(tempEntry, sourceCode, 'utf8');
   try {
     const bundleOutput = path.join(DIST_DIR, 'app.mjs');
-    const esbuildBin = path.join(ROOT_DIR, 'node_modules', 'esbuild', 'bin', 'esbuild');
-    execSync(
-      `node "${esbuildBin}" "${tempEntry}" --bundle --platform=node --format=esm --banner:js="import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);" --outfile="${bundleOutput}"`,
-      { stdio: 'inherit' }
-    );
+    await esbuild.build({
+      entryPoints: [tempEntry],
+      bundle: true,
+      platform: 'node',
+      format: 'esm',
+      banner: {
+        js: "import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);"
+      },
+      outfile: bundleOutput
+    });
   } finally {
     if (fs.existsSync(tempEntry)) fs.unlinkSync(tempEntry);
   }
@@ -182,7 +188,13 @@ async function main() {
   // 2. Ensure bundled Node.js linux-x64 runtime
   const runtimeNode = path.join(RUNTIME_DIR, 'node');
   if (!fs.existsSync(runtimeNode)) {
-    await ensureLinuxNodeBinary(runtimeNode);
+    if (process.platform === 'linux' && process.arch === 'x64' && fs.existsSync(process.execPath)) {
+      const realNode = fs.realpathSync(process.execPath);
+      console.log('[Linux Build] Copying local Linux x64 Node.js runtime:', realNode);
+      fs.copyFileSync(realNode, runtimeNode);
+    } else {
+      await ensureLinuxNodeBinary(runtimeNode);
+    }
   }
 
   // 3. Copy icon.png
