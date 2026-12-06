@@ -1,3 +1,7 @@
+import { readSettings, writeSettings } from '../../main/settingsStore'
+import { booleanUpdates, publicHttpsUrl } from '../../shared/security'
+import { DOH_PROVIDERS } from './DoHClient'
+import { DOT_PROVIDERS } from './DoTClient'
 /**
  * GhostStack DNS Resolver — Multi-protocol encrypted DNS resolution chain.
  * Supports DoH + DoT with TTL-aware caching, negative caching, and IPv6.
@@ -85,11 +89,14 @@ export class DNSResolver {
     queryCount: 0
   }
 
+  private cleanupTimer: ReturnType<typeof setInterval>
+
   constructor(cache: SessionCache) {
     this.sessionCache = cache
 
     // Periodic cache cleanup every 5 minutes
-    setInterval(() => this.evictExpiredEntries(), 300000)
+    this.cleanupTimer = setInterval(() => this.evictExpiredEntries(), 300000)
+    this.updateSettings(readSettings('dns') as Partial<DNSSettings>)
   }
 
   /**
@@ -128,12 +135,12 @@ export class DNSResolver {
 
       // 3-7. Network resolution — deduplicate parallel CONNECT requests for the same domain
       const existing = this.inFlight.get(domain)
-      if (existing) return existing
+      if (existing) return await existing
 
       const promise = this._networkResolve(domain)
       this.inFlight.set(domain, promise)
       promise.finally(() => this.inFlight.delete(domain))
-      return promise
+      return await promise
     } finally {
       const elapsed = Date.now() - startTime
       this.stats.totalResolutionMs += elapsed
@@ -166,30 +173,36 @@ export class DNSResolver {
 
   /** Network resolution chain (steps 3-7). Called once per domain; parallel callers share the same Promise. */
   private async _networkResolve(domain: string): Promise<string | null> {
-    // 3. Primary DoH
-    const primaryResult = await this.resolveViaDoH(domain, this.settings.primaryProvider)
+    // 3. Fast Primary DoH with hedged parallel fallback after 150ms for maximum speed
+    const primaryResult = await this.resolveWithHedge(domain)
     if (primaryResult) {
       this.stats.dohSuccesses++
       return primaryResult
     }
 
-    // 4. Fallback DoH providers
+    // 4. Remaining DoH providers in parallel race
     const fallbacks: DoHProvider[] = [
       'cloudflare',
       'google',
-      'nextdns',
       'quad9',
       'adguard',
-      'mullvad'
-    ]
-    for (const provider of fallbacks) {
-      if (provider === this.settings.primaryProvider) continue
-      const result = await this.resolveViaDoH(domain, provider)
-      if (result) {
+      'mullvad',
+      'nextdns'
+    ].filter((p): p is DoHProvider => p !== this.settings.primaryProvider)
+
+    try {
+      const raced = await Promise.any(
+        fallbacks.map(async (provider) => {
+          const ip = await this.resolveViaDoH(domain, provider)
+          if (!ip) throw new Error('empty')
+          return ip
+        })
+      )
+      if (raced) {
         this.stats.dohSuccesses++
-        return result
+        return raced
       }
-    }
+    } catch {}
 
     // 5. DoH Consensus (query all providers simultaneously)
     try {
@@ -223,21 +236,64 @@ export class DNSResolver {
     }
 
     // All methods failed — negative cache this domain
-    if (this.settings.enableNegativeCache) {
-      this.cacheNegative(domain)
-    }
+    // Transport failures are never NXDOMAIN.
     this.stats.failures++
     return null
+  }
+
+  /**
+   * Query primary DoH; if it hasn't answered within 150ms, hedge with a fast secondary DoH
+   * and return whichever succeeds first.
+   */
+  private async resolveWithHedge(domain: string): Promise<string | null> {
+    const primary = this.settings.primaryProvider
+    const secondary: DoHProvider = primary === 'cloudflare' ? 'google' : 'cloudflare'
+
+    return new Promise((resolve) => {
+      let settled = false
+      let secondaryStarted = false
+      let remaining = 2
+
+      const startSecondary = () => {
+        if (settled || secondaryStarted) return
+        secondaryStarted = true
+        this.resolveViaDoH(domain, secondary).then(finish, () => finish(null))
+      }
+
+      const finish = (ip: string | null) => {
+        if (settled) return
+        if (ip) {
+          settled = true
+          clearTimeout(hedgeTimer)
+          resolve(ip)
+          return
+        }
+        remaining--
+        if (!secondaryStarted) {
+          clearTimeout(hedgeTimer)
+          startSecondary()
+          return
+        }
+        if (remaining <= 0) {
+          settled = true
+          resolve(null)
+        }
+      }
+
+      const hedgeTimer = setTimeout(startSecondary, 150)
+      this.resolveViaDoH(domain, primary).then(finish, () => finish(null))
+    })
   }
 
   /** Resolve via a single DoH provider */
   private async resolveViaDoH(domain: string, provider: DoHProvider): Promise<string | null> {
     try {
-      const results = await queryDoH(domain, provider, 3000)
+      const results = await queryDoH(domain, provider, 3000, 'A', { customUrl: provider === this.settings.primaryProvider ? this.settings.customUrl : null, dnssecValidation: this.settings.dnssecValidation })
+      if (results.rcode === 3 && this.settings.enableNegativeCache) this.cacheNegative(domain, results.negativeTTL || 30)
       if (results.length > 0) {
         const ttl = results[0].ttl || 300
         this.cacheResult(domain, results[0].ip, null, provider, ttl)
-        this.sessionCache.setIP(domain, results[0].ip, null, 'DOH_CONSENSUS')
+        this.sessionCache.setIP(domain, results[0].ip, null, 'DOH_CONSENSUS', ttl)
 
         // Also resolve AAAA if enabled
         if (this.settings.enableIPv6) {
@@ -323,18 +379,19 @@ export class DNSResolver {
       this.evictOldest(this.dnsCache)
     }
 
+    this.negativeCache.delete(domain)
     this.dnsCache.set(domain, {
       ip,
       ipv6,
       provider,
       cachedAt: Date.now(),
-      ttl: Math.max(30, Math.min(ttl, 86400)), // Clamp TTL: 30s min, 24h max
+      ttl: Math.max(0, Math.min(ttl, 300)), // Clamp TTL: 30s min, 24h max
       isNegative: false
     })
   }
 
   /** Cache a negative (NXDOMAIN) result */
-  private cacheNegative(domain: string): void {
+  private cacheNegative(domain: string, ttl = this.NEGATIVE_TTL): void {
     if (this.negativeCache.size >= 500) {
       this.evictOldest(this.negativeCache)
     }
@@ -344,7 +401,7 @@ export class DNSResolver {
       ipv6: null,
       provider: 'negative',
       cachedAt: Date.now(),
-      ttl: this.NEGATIVE_TTL,
+      ttl: Math.max(0, Math.min(ttl, this.NEGATIVE_TTL)),
       isNegative: true
     })
   }
@@ -409,13 +466,24 @@ export class DNSResolver {
   flushCache(): void {
     this.dnsCache.clear()
     this.negativeCache.clear()
+    this.sessionCache.clearIPs()
   }
+
+  destroy(): void { clearInterval(this.cleanupTimer); this.flushCache() }
 
   getSettings(): DNSSettings {
     return { ...this.settings }
   }
 
   updateSettings(s: Partial<DNSSettings>): void {
-    this.settings = { ...this.settings, ...s }
+    if (!s || typeof s !== 'object') return
+    const next = { ...this.settings, ...booleanUpdates(this.settings, s) }
+    if (s.primaryProvider && Object.hasOwn(DOH_PROVIDERS, s.primaryProvider)) next.primaryProvider = s.primaryProvider
+    if (s.dotProvider && Object.hasOwn(DOT_PROVIDERS, s.dotProvider)) next.dotProvider = s.dotProvider
+    if (s.customUrl === null) next.customUrl = null
+    else if (typeof s.customUrl === 'string') next.customUrl = publicHttpsUrl(s.customUrl).href
+    this.settings = next
+    this.flushCache()
+    writeSettings('dns', next)
   }
 }

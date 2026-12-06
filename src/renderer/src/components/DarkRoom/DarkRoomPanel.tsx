@@ -2,7 +2,6 @@ import { memo, useEffect, useRef, useState, useCallback } from 'react'
 // @ts-ignore — tweetnacl is a CJS/UMD bundle, types via @types/tweetnacl if added
 import nacl from 'tweetnacl'
 import { trapFocus } from '../../utils/focusTrap'
-import ChakravyuhEmblem from '../common/ChakravyuhEmblem'
 import {
   listRooms,
   loadRoomMessages,
@@ -21,30 +20,33 @@ const fromB64 = (s: string) => new Uint8Array([...atob(s)].map((c) => c.charCode
 // ── Persistent user identity ──────────────────────────────────────────────────
 // Each user gets a curve25519 keypair generated once and saved in localStorage.
 // The public key is never sent to the server — it only derives the default handle.
-const IDENTITY_KEY = 'dr_identity_v1'
-
-interface Identity {
-  pubKey: string // base64
-  privKey: string // base64
-}
-
+interface Identity { pubKey: string; privKey: string }
+let sessionIdentity: Identity | undefined
 function getOrCreateIdentity(): Identity {
-  const stored = localStorage.getItem(IDENTITY_KEY)
-  if (stored) {
-    try {
-      return JSON.parse(stored)
-    } catch {}
+  if (!sessionIdentity) {
+    const key = nacl.sign.keyPair()
+    sessionIdentity = { pubKey: toB64(key.publicKey), privKey: toB64(key.secretKey) }
   }
-  const kp = nacl.box.keyPair()
-  const id: Identity = { pubKey: toB64(kp.publicKey), privKey: toB64(kp.secretKey) }
-  localStorage.setItem(IDENTITY_KEY, JSON.stringify(id))
-  return id
+  return sessionIdentity
+}
+function signedWire(message: WireMessage): string {
+  const identity = getOrCreateIdentity()
+  const data = JSON.stringify({ ...message, senderKey: identity.pubKey })
+  return JSON.stringify({ data, signature: toB64(nacl.sign.detached(enc.encode(data), fromB64(identity.privKey))) })
+}
+function verifiedWire(raw: string): WireMessage {
+  const envelope = JSON.parse(raw)
+  if (typeof envelope.data !== 'string' || typeof envelope.signature !== 'string') throw new Error('Unsigned envelope')
+  const message = JSON.parse(envelope.data)
+  if (!nacl.sign.detached.verify(enc.encode(envelope.data), fromB64(envelope.signature), fromB64(message.senderKey))) throw new Error('Invalid sender signature')
+  if (message.v !== 1 || typeof message.id !== 'string' || message.id.length > 100 || typeof message.text !== 'string' || message.text.length > 2000) throw new Error('Invalid message')
+  return message
 }
 
 function deriveHandle(pubKeyB64: string): string {
-  // First 8 chars of the base64 pubkey, lowercased, prefixed with "maya-"
+  // First 8 chars of the base64 pubkey, lowercased, prefixed with "ghost-"
   return (
-    'maya-' +
+    'ghost-' +
     pubKeyB64
       .replace(/[^a-zA-Z0-9]/g, '')
       .slice(0, 8)
@@ -77,7 +79,7 @@ function decrypt(payload: string, key: Uint8Array): string | null {
 
 function randomRoomCode() {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
-  return Array.from({ length: 8 }, () => chars[Math.floor(Math.random() * chars.length)]).join('')
+  return Array.from(nacl.randomBytes(8), value => chars[value & 31]).join('')
 }
 function fmtTime(ts: number) {
   return new Date(ts).toLocaleTimeString([], {
@@ -112,6 +114,7 @@ interface WireMessage {
   id: string
   text: string
   attachment?: ChatAttachment
+  senderKey?: string
 }
 
 const MAX_IMAGE_BYTES = 1_500_000
@@ -320,7 +323,7 @@ export default function DarkRoomPanel({ onClose }: DarkRoomPanelProps) {
       if (cfg.onionAddr) setOnionAddr(cfg.onionAddr)
 
       if (!cfg.torFound) {
-        setTorError('Tor not found. Try reinstalling Chakravyuh or contact support.')
+        setTorError('Tor not found. Try reinstalling Ghost Browser or contact support.')
         setPhase('connecting-tor')
         return
       }
@@ -357,7 +360,7 @@ export default function DarkRoomPanel({ onClose }: DarkRoomPanelProps) {
 
       if (!result.ok) {
         if (result.error === 'TOR_NOT_FOUND') {
-          setTorError('Tor not found. Try reinstalling Chakravyuh or contact support.')
+          setTorError('Tor not found. Try reinstalling Ghost Browser or contact support.')
         } else if (result.error === 'NO_ONION_ADDR') {
           setPhase('setup-onion')
         } else {
@@ -484,10 +487,11 @@ export default function DarkRoomPanel({ onClose }: DarkRoomPanelProps) {
       )
     }
 
+    let deliveryQueue = Promise.resolve()
     ws.onmessage = (e) => {
       try {
         const msg = JSON.parse(e.data)
-        handleServerMsg(msg, code, key, invite)
+        deliveryQueue = deliveryQueue.then(() => handleServerMsg(msg, code, key, invite)).catch(() => { addSystem('Secure history could not be saved; reconnect to retry catch-up.') })
       } catch {}
     }
 
@@ -520,14 +524,14 @@ export default function DarkRoomPanel({ onClose }: DarkRoomPanelProps) {
       setJoining(false)
       if (phase === 'lobby') {
         setLobbyError(
-          'Failed to reach Tor sanctum server. The Tor circuit may still be negotiating or the server is unavailable.'
+          'Failed to reach Tor Dark Room server. The Tor circuit may still be negotiating or the server is unavailable.'
         )
       }
       ws.close()
     }
   }
 
-  function handleServerMsg(msg: any, code: string, key: Uint8Array, invite: string) {
+  async function handleServerMsg(msg: any, code: string, key: Uint8Array, invite: string) {
     switch (msg.type) {
       case 'joined':
         setJoining(false)
@@ -568,30 +572,33 @@ export default function DarkRoomPanel({ onClose }: DarkRoomPanelProps) {
           const decrypted = decrypt(envelope.payload, key)
           if (!decrypted) continue
           try {
-            const parsed = JSON.parse(decrypted) as WireMessage
+            const parsed = verifiedWire(decrypted)
             if (parsed.v !== 1 || typeof parsed.id !== 'string' || typeof parsed.text !== 'string')
               continue
             const attachment = validateAttachment(parsed.attachment)
             if (parsed.attachment && !attachment) continue
             const historical: ChatMessage = {
               id: parsed.id,
-              handle: String(envelope.handle || 'unknown'),
+              handle: deriveHandle(parsed.senderKey!),
               text: parsed.text,
               ts: typeof envelope.ts === 'number' ? envelope.ts : currentTimestamp(),
-              own: envelope.handle === myHandleRef.current,
+              own: parsed.senderKey === getOrCreateIdentity().pubKey,
               attachment,
-              delivery: envelope.handle === myHandleRef.current ? 'sent' : undefined
+              delivery: parsed.senderKey === getOrCreateIdentity().pubKey ? 'sent' : undefined
             }
             setMessages((previous) =>
               previous.some((item) => item.id === historical.id)
                 ? previous
                 : [...previous, historical].sort((a, b) => a.ts - b.ts)
             )
-            saveMessage({ ...historical, roomCode: code }).catch(() => {})
-            recordRoomCursor(envelope.seq, code, key, invite)
+            await saveMessage({ ...historical, roomCode: code })
+            await recordRoomCursor(envelope.seq, code, key, invite)
           } catch {}
         }
-        recordRoomCursor(msg.cursor, code, key, invite)
+        await recordRoomCursor(msg.cursor, code, key, invite)
+        if (msg.hasMore && wsRef.current?.readyState === WebSocket.OPEN) {
+          wsRef.current.send(JSON.stringify({ type: 'history', since: msg.cursor }))
+        }
         break
       }
 
@@ -604,10 +611,12 @@ export default function DarkRoomPanel({ onClose }: DarkRoomPanelProps) {
         let text = decrypted
         let attachment: ChatAttachment | undefined
         let wireId = ''
+        let senderKey = ''
         if (decrypted) {
           try {
             const parsed = JSON.parse(decrypted) as WireMessage
             if (parsed.v === 1) {
+              senderKey = parsed.senderKey!
               wireId = typeof parsed.id === 'string' ? parsed.id : ''
               text = parsed.text
               attachment = validateAttachment(parsed.attachment)
@@ -616,9 +625,10 @@ export default function DarkRoomPanel({ onClose }: DarkRoomPanelProps) {
                 break
               }
             }
-          } catch {}
+          } catch { break }
         }
-        if (msg.handle === myHandleRef.current) {
+        if (!senderKey) break
+        if (senderKey === getOrCreateIdentity().pubKey) {
           const messageId = inFlightPayloadsRef.current.get(msg.payload) || wireId
           inFlightPayloadsRef.current.delete(msg.payload)
           if (messageId) {
@@ -633,12 +643,12 @@ export default function DarkRoomPanel({ onClose }: DarkRoomPanelProps) {
               return updated
             })
           }
-          recordRoomCursor(msg.seq, code, key, invite)
+          await recordRoomCursor(msg.seq, code, key, invite)
           break
         }
         const incoming: ChatMessage = {
           id: wireId || crypto.randomUUID(),
-          handle: msg.handle,
+          handle: deriveHandle(senderKey),
           text,
           ts: typeof msg.ts === 'number' ? msg.ts : currentTimestamp(),
           own: false,
@@ -647,7 +657,7 @@ export default function DarkRoomPanel({ onClose }: DarkRoomPanelProps) {
         setMessages((prev) =>
           prev.some((existing) => existing.id === incoming.id) ? prev : [...prev, incoming]
         )
-        saveMessage({ ...incoming, roomCode: code }).catch(() => {})
+        await saveMessage({ ...incoming, roomCode: code })
         recordRoomCursor(msg.seq, code, key, invite)
         break
       }
@@ -665,12 +675,11 @@ export default function DarkRoomPanel({ onClose }: DarkRoomPanelProps) {
     }
   }
 
-  function recordRoomCursor(value: unknown, code: string, key: Uint8Array, invite: string): void {
+  async function recordRoomCursor(value: unknown, code: string, key: Uint8Array, invite: string): Promise<void> {
     if (typeof value !== 'number' || !Number.isSafeInteger(value) || value <= roomCursorRef.current)
       return
-    roomCursorRef.current = value
     const existing = savedRooms.find((room) => room.code === code)
-    saveRoom({
+    await saveRoom({
       code,
       key: toB64(key),
       handle: myHandleRef.current || existing?.handle || '',
@@ -680,7 +689,7 @@ export default function DarkRoomPanel({ onClose }: DarkRoomPanelProps) {
       lastCursor: value
     })
       .then(refreshRooms)
-      .catch(() => {})
+    roomCursorRef.current = value
   }
 
   function addSystem(text: string) {
@@ -704,7 +713,7 @@ export default function DarkRoomPanel({ onClose }: DarkRoomPanelProps) {
     if (attachment && !safeAttachment) return false
     const messageId = crypto.randomUUID()
     const payload = encrypt(
-      JSON.stringify({
+      signedWire({
         v: 1,
         id: messageId,
         text: text.slice(0, 2000),
@@ -891,22 +900,17 @@ export default function DarkRoomPanel({ onClose }: DarkRoomPanelProps) {
         {/* Header */}
         <div className="darkroom-header" style={S.header}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <ChakravyuhEmblem size={22} animated={true} />
+            <span style={S.headerIcon}>⬡</span>
             <span id="darkroom-title" style={S.headerTitle}>
-              <span style={{ color: '#f5b942' }}>MAYA</span>
-              <span style={{ color: '#38bdf8' }}>SABHA</span>
+              GHOST DARK ROOM
             </span>
-            <span style={S.headerBadge}>E2E ENCRYPTED · TOR ONION · EPHEMERAL</span>
+            <span style={S.headerBadge}>E2E ENCRYPTED · EPHEMERAL</span>
           </div>
           <button
-            type="button"
             className="no-drag"
-            onClick={(e) => {
-              e.stopPropagation()
-              requestClose(e)
-            }}
+            onClick={requestClose}
             style={S.closeBtn}
-            aria-label="Close Mayasabha"
+            aria-label="Close Dark Room"
           >
             ✕
           </button>
@@ -918,9 +922,9 @@ export default function DarkRoomPanel({ onClose }: DarkRoomPanelProps) {
             <div style={S.setupBox}>
               <div style={S.setupTitle}>SERVER UNAVAILABLE</div>
               <div style={S.setupDesc}>
-                Mayasabha server configuration is missing.
+                Dark Room server configuration is missing.
                 <br />
-                Please reinstall Chakravyuh to restore it.
+                Please reinstall Ghost Browser to restore it.
               </div>
             </div>
           </div>
@@ -930,8 +934,8 @@ export default function DarkRoomPanel({ onClose }: DarkRoomPanelProps) {
         {phase === 'connecting-tor' && (
           <div style={S.centered}>
             <div style={S.setupBox}>
-              <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 16 }}>
-                <ChakravyuhEmblem size={52} animated={true} />
+              <div style={{ marginBottom: 16 }}>
+                <div style={S.torIcon}>⬡</div>
               </div>
               {torError ? (
                 <>
@@ -947,8 +951,8 @@ export default function DarkRoomPanel({ onClose }: DarkRoomPanelProps) {
                   <div style={S.progressTrack}>
                     <div style={{ ...S.progressFill, width: `${torProgress}%` }} />
                   </div>
-                  <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 8, textAlign: 'center' }}>
-                    Establishing encrypted tunnel through Tor onion routing...
+                  <div style={{ fontSize: 11, color: 'var(--color-text-muted)', marginTop: 8 }}>
+                    Connecting to Tor network anonymously...
                   </div>
                 </>
               )}
@@ -959,19 +963,18 @@ export default function DarkRoomPanel({ onClose }: DarkRoomPanelProps) {
         {/* ── Phase: lobby (create / join) ── */}
         {phase === 'lobby' && (
           <div style={S.centered}>
-            <div style={{ ...S.setupBox, width: 420 }}>
-              <div style={S.setupTitle}>MAYASABHA SANCTUM</div>
-              <div style={S.setupDesc}>The Illusory Chamber of Anonymous Communications</div>
+            <div style={{ ...S.setupBox, width: 400 }}>
+              <div style={S.setupTitle}>ENTER DARK ROOM</div>
               <div style={S.field}>
                 <label style={S.label}>
                   YOUR HANDLE{' '}
-                  <span style={{ color: '#f5b942', fontSize: 9 }}>
-                    · derived from your key
+                  <span style={{ color: 'var(--color-accent)', fontSize: 9 }}>
+                    · session signing identity; verify handles with your contacts
                   </span>
                 </label>
                 <input
                   style={S.input}
-                  placeholder="maya-XXXX"
+                  placeholder="ghost-XXXX"
                   value={handleInput}
                   onChange={(e) => setHandleInput(e.target.value)}
                   maxLength={20}
@@ -981,7 +984,7 @@ export default function DarkRoomPanel({ onClose }: DarkRoomPanelProps) {
 
               {savedRooms.length > 0 && (
                 <div style={S.savedRooms}>
-                  <div style={S.label}>SAVED SANCTUMS</div>
+                  <div style={S.label}>YOUR ROOMS</div>
                   {savedRooms.map((room) => (
                     <button
                       key={room.code}
@@ -989,11 +992,11 @@ export default function DarkRoomPanel({ onClose }: DarkRoomPanelProps) {
                       onClick={() => rejoinSavedRoom(room)}
                       disabled={joining}
                     >
-                      <span style={{ color: '#f5b942' }}>{room.code}</span>
+                      <span>{room.code}</span>
                       <small>Last active {new Date(room.lastActiveAt).toLocaleDateString()}</small>
                     </button>
                   ))}
-                  <div style={S.retentionNote}>Sanctum messages reset automatically after 30 days.</div>
+                  <div style={S.retentionNote}>Messages reset automatically after 30 days.</div>
                 </div>
               )}
 
@@ -1006,7 +1009,7 @@ export default function DarkRoomPanel({ onClose }: DarkRoomPanelProps) {
                 onClick={handleCreate}
                 disabled={joining}
               >
-                {joining ? 'Opening Sanctum...' : 'Create New Sanctum'}
+                {joining ? 'Connecting...' : 'Create new room'}
               </button>
 
               <div style={S.dividerLine}>— or join existing —</div>
@@ -1031,7 +1034,7 @@ export default function DarkRoomPanel({ onClose }: DarkRoomPanelProps) {
                 onClick={handleJoin}
                 disabled={joining}
               >
-                {joining ? 'Connecting...' : 'Enter Sanctum'}
+                {joining ? 'Connecting...' : 'Join room'}
               </button>
 
               {lobbyError && <div style={S.errorMsg}>{lobbyError}</div>}
@@ -1213,150 +1216,125 @@ export default function DarkRoomPanel({ onClose }: DarkRoomPanelProps) {
 const S: Record<string, React.CSSProperties> = {
   overlay: {
     position: 'fixed',
-    top: 96,
-    right: 0,
-    bottom: 0,
-    width: 'min(620px, 46vw)',
-    zIndex: 200,
+    inset: 0,
+    zIndex: 500,
     display: 'flex',
-    flexDirection: 'column',
-    pointerEvents: 'all',
+    alignItems: 'stretch',
+    justifyContent: 'flex-end',
+    pointerEvents: 'none',
     background: 'transparent'
   },
   panel: {
-    width: '100%',
+    width: 'min(620px, 46vw)',
     height: '100%',
-    background: 'rgba(8, 12, 28, 0.96)',
-    borderLeft: '1px solid rgba(96, 165, 250, 0.22)',
-    borderTop: 'none',
-    borderRight: 'none',
-    borderBottom: 'none',
-    borderRadius: 0,
+    background: 'var(--color-bg-secondary, #1a1a1f)',
+    borderLeft: '1px solid var(--color-border-subtle)',
     display: 'flex',
     flexDirection: 'column',
-    overflow: 'hidden',
-    boxShadow: '-16px 0 44px rgba(0, 0, 0, 0.65), 0 0 24px rgba(37, 99, 235, 0.15)',
-    backdropFilter: 'blur(32px) saturate(160%)',
-    position: 'relative',
-    pointerEvents: 'all'
+    pointerEvents: 'all',
+    boxShadow: '-8px 0 32px rgba(0,0,0,0.5)'
   },
   header: {
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'space-between',
-    padding: '14px 20px',
-    borderBottom: '1px solid rgba(96, 165, 250, 0.14)',
-    background: 'rgba(11, 17, 38, 0.92)',
+    padding: '12px 16px',
+    borderBottom: '1px solid var(--color-border-subtle)',
+    background: 'var(--color-bg-primary, #141414)',
     flexShrink: 0
   },
   headerIcon: {
     fontSize: 16,
-    color: '#f5b942'
+    color: 'var(--color-accent)'
   },
   headerTitle: {
-    fontSize: 13.5,
-    fontWeight: 800,
+    fontSize: 13,
+    fontWeight: 600,
     letterSpacing: 2,
-    color: '#f8fafc',
-    fontFamily: "'SF Mono', monospace"
+    color: 'var(--color-text-primary)',
+    fontFamily: 'monospace'
   },
   headerBadge: {
-    fontSize: 9.5,
-    color: '#93c5fd',
-    letterSpacing: 1.2,
-    fontFamily: "'SF Mono', monospace",
-    padding: '3px 8px',
-    borderRadius: 6,
-    background: 'rgba(56, 189, 248, 0.1)',
-    border: '1px solid rgba(56, 189, 248, 0.2)'
+    fontSize: 10,
+    color: 'var(--color-text-muted)',
+    letterSpacing: 1,
+    fontFamily: 'monospace'
   },
   closeBtn: {
-    background: 'rgba(255, 255, 255, 0.08)',
-    border: '1px solid rgba(255, 255, 255, 0.14)',
-    color: '#cbd5e1',
+    background: 'none',
+    border: 'none',
+    color: 'var(--color-text-muted)',
     cursor: 'pointer',
     fontSize: 14,
-    width: 32,
-    height: 32,
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: 8,
-    transition: 'all 0.2s ease'
+    padding: '4px 8px',
+    borderRadius: 6
   },
   centered: {
     flex: 1,
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'center',
-    padding: 28
+    padding: 24
   },
   setupBox: {
-    width: 380,
+    width: 340,
     display: 'flex',
     flexDirection: 'column',
-    gap: 14,
-    background: 'rgba(12, 19, 44, 0.7)',
-    border: '1px solid rgba(96, 165, 250, 0.16)',
-    padding: 24,
-    borderRadius: 16,
-    boxShadow: '0 16px 40px rgba(0, 0, 0, 0.35)'
+    gap: 12
   },
   setupTitle: {
-    fontSize: 14,
-    fontWeight: 800,
+    fontSize: 13,
+    fontWeight: 700,
     letterSpacing: 2,
-    color: '#f5b942',
-    fontFamily: "'SF Mono', monospace",
-    textAlign: 'center'
+    color: 'var(--color-text-primary)',
+    fontFamily: 'monospace',
+    marginBottom: 4
   },
   setupDesc: {
     fontSize: 12,
-    color: '#94a3b8',
-    lineHeight: 1.5,
-    textAlign: 'center'
+    color: 'var(--color-text-muted)',
+    lineHeight: 1.6
   },
   torIcon: {
     fontSize: 32,
-    color: '#f5b942',
-    textAlign: 'center'
+    color: 'var(--color-accent)',
+    textAlign: 'center',
+    animation: 'spin 4s linear infinite'
   },
   progressTrack: {
-    height: 6,
-    background: 'rgba(15, 23, 50, 0.8)',
-    border: '1px solid rgba(96, 165, 250, 0.2)',
-    borderRadius: 9999,
+    height: 4,
+    background: 'var(--color-border-subtle)',
+    borderRadius: 2,
     overflow: 'hidden',
     marginTop: 8
   },
   progressFill: {
     height: '100%',
-    background: 'linear-gradient(90deg, #f5b942, #38bdf8)',
-    borderRadius: 9999,
-    transition: 'width 0.4s ease',
-    boxShadow: '0 0 12px rgba(245, 185, 66, 0.5)'
+    background: 'var(--color-accent)',
+    borderRadius: 2,
+    transition: 'width 0.4s ease'
   },
   field: {
     display: 'flex',
     flexDirection: 'column',
-    gap: 6
+    gap: 5
   },
   label: {
-    fontSize: 10.5,
-    color: '#94a3b8',
-    letterSpacing: 1.2,
-    fontFamily: "'SF Mono', monospace"
+    fontSize: 11,
+    color: 'var(--color-text-muted)',
+    letterSpacing: 1,
+    fontFamily: 'monospace'
   },
   savedRooms: {
     display: 'flex',
     flexDirection: 'column',
     gap: 6,
     padding: 10,
-    maxHeight: 180,
+    maxHeight: 190,
     overflowY: 'auto',
-    background: 'rgba(9, 14, 32, 0.8)',
-    border: '1px solid rgba(96, 165, 250, 0.12)',
-    borderRadius: 10
+    background: 'var(--color-bg-primary, #141414)',
+    border: '1px solid var(--color-border-subtle)',
+    borderRadius: 8
   },
   savedRoomButton: {
     display: 'flex',
@@ -1364,94 +1342,88 @@ const S: Record<string, React.CSSProperties> = {
     justifyContent: 'space-between',
     gap: 10,
     width: '100%',
-    padding: '9px 12px',
-    border: '1px solid rgba(96, 165, 250, 0.12)',
-    borderRadius: 8,
-    background: 'rgba(15, 23, 52, 0.7)',
-    color: '#f8fafc',
+    padding: '9px 10px',
+    border: '1px solid var(--color-border-subtle)',
+    borderRadius: 6,
+    background: 'var(--color-bg-secondary, #19191f)',
+    color: 'var(--color-text-primary)',
     cursor: 'pointer',
-    fontFamily: "'SF Mono', monospace",
-    textAlign: 'left',
-    transition: 'all 0.2s ease'
+    fontFamily: 'monospace',
+    textAlign: 'left'
   },
   retentionNote: {
-    color: '#64748b',
+    color: 'var(--color-text-muted)',
     fontSize: 10,
-    paddingTop: 2,
-    textAlign: 'center'
+    paddingTop: 2
   },
   input: {
-    background: 'rgba(9, 14, 32, 0.8)',
-    border: '1px solid rgba(96, 165, 250, 0.18)',
-    borderRadius: 9,
-    color: '#f8fafc',
-    padding: '10px 12px',
+    background: 'var(--color-bg-primary, #141414)',
+    border: '1px solid var(--color-border-subtle)',
+    borderRadius: 6,
+    color: 'var(--color-text-primary)',
+    padding: '8px 10px',
     fontSize: 13,
-    fontFamily: "'SF Mono', monospace",
+    fontFamily: 'monospace',
     outline: 'none',
     width: '100%',
     boxSizing: 'border-box'
   },
   btnPrimary: {
-    background: 'linear-gradient(135deg, #ffd369 0%, #f5b942 50%, #e59819 100%)',
+    background: 'var(--color-accent)',
     border: 'none',
-    borderRadius: 9,
-    color: '#060913',
-    padding: '11px 16px',
-    fontSize: 13,
-    fontWeight: 700,
-    cursor: 'pointer',
-    width: '100%',
-    boxShadow: '0 0 16px rgba(245, 185, 66, 0.35)',
-    transition: 'all 0.2s ease'
-  },
-  btnSecondary: {
-    background: 'rgba(15, 23, 52, 0.7)',
-    border: '1px solid rgba(96, 165, 250, 0.24)',
-    borderRadius: 9,
-    color: '#f8fafc',
-    padding: '11px 16px',
+    borderRadius: 6,
+    color: '#000',
+    padding: '9px 14px',
     fontSize: 13,
     fontWeight: 600,
     cursor: 'pointer',
-    width: '100%',
-    transition: 'all 0.2s ease'
+    width: '100%'
+  },
+  btnSecondary: {
+    background: 'transparent',
+    border: '1px solid var(--color-border-medium, #333)',
+    borderRadius: 6,
+    color: 'var(--color-text-primary)',
+    padding: '9px 14px',
+    fontSize: 13,
+    cursor: 'pointer',
+    width: '100%'
   },
   btnSmall: {
-    background: 'rgba(15, 23, 52, 0.6)',
-    border: '1px solid rgba(96, 165, 250, 0.16)',
-    borderRadius: 6,
-    color: '#93c5fd',
-    padding: '5px 12px',
+    background: 'transparent',
+    border: '1px solid var(--color-border-subtle)',
+    borderRadius: 5,
+    color: 'var(--color-text-muted)',
+    padding: '4px 10px',
     fontSize: 11,
     cursor: 'pointer',
-    fontFamily: "'SF Mono', monospace"
+    fontFamily: 'monospace'
   },
   btnDanger: {
-    background: 'rgba(239, 68, 68, 0.1)',
-    border: '1px solid rgba(239, 68, 68, 0.3)',
-    borderRadius: 8,
-    color: '#f87171',
+    background: 'transparent',
+    border: '1px solid var(--color-error, #ff4466)',
+    borderRadius: 6,
+    color: 'var(--color-error, #ff4466)',
     padding: '8px 14px',
-    fontSize: 11.5,
+    fontSize: 12,
     cursor: 'pointer',
     width: '100%',
-    fontFamily: "'SF Mono', monospace",
+    fontFamily: 'monospace',
     letterSpacing: 1
   },
   dividerLine: {
     fontSize: 11,
-    color: '#64748b',
+    color: 'var(--color-text-muted)',
     textAlign: 'center',
     margin: '4px 0'
   },
   errorMsg: {
     fontSize: 12,
-    color: '#f87171',
-    padding: '8px 12px',
-    border: '1px solid rgba(239, 68, 68, 0.4)',
-    borderRadius: 8,
-    background: 'rgba(239, 68, 68, 0.1)'
+    color: 'var(--color-error, #ff4466)',
+    padding: '6px 10px',
+    border: '1px solid var(--color-error, #ff4466)',
+    borderRadius: 5,
+    background: 'rgba(255,68,102,0.06)'
   },
 
   // Chat layout
@@ -1461,10 +1433,9 @@ const S: Record<string, React.CSSProperties> = {
     overflow: 'hidden'
   },
   chatSidebar: {
-    width: 200,
-    borderRight: '1px solid rgba(96, 165, 250, 0.14)',
-    background: 'rgba(9, 14, 32, 0.6)',
-    padding: 16,
+    width: 180,
+    borderRight: '1px solid var(--color-border-subtle)',
+    padding: 14,
     display: 'flex',
     flexDirection: 'column',
     overflow: 'hidden',
@@ -1473,30 +1444,29 @@ const S: Record<string, React.CSSProperties> = {
   sideSection: {
     marginBottom: 16,
     paddingBottom: 16,
-    borderBottom: '1px solid rgba(96, 165, 250, 0.1)'
+    borderBottom: '1px solid var(--color-border-subtle)'
   },
   sideLabel: {
     fontSize: 10,
-    color: '#64748b',
-    letterSpacing: 1.2,
-    fontFamily: "'SF Mono', monospace",
-    marginBottom: 6
+    color: 'var(--color-text-muted)',
+    letterSpacing: 1,
+    fontFamily: 'monospace',
+    marginBottom: 5
   },
   sideValue: {
     fontSize: 12,
-    color: '#f5b942',
-    fontFamily: "'SF Mono', monospace",
-    wordBreak: 'break-all',
-    fontWeight: 600
+    color: 'var(--color-accent)',
+    fontFamily: 'monospace',
+    wordBreak: 'break-all'
   },
   connectionStatus: {
     display: 'flex',
     alignItems: 'center',
     gap: 6,
     marginTop: 7,
-    color: '#94a3b8',
-    fontSize: 10.5,
-    fontFamily: "'SF Mono', monospace"
+    color: 'var(--color-text-muted)',
+    fontSize: 10,
+    fontFamily: 'monospace'
   },
   connectionDot: {
     width: 7,

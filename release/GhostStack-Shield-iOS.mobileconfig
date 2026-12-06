@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>PayloadContent</key>
+    <array>
+        <dict>
+            <key>DNSSettings</key>
+            <dict>
+                <key>DNSProtocol</key>
+                <string>HTTPS</string>
+                <key>ServerAddresses</key>
+                <array>
+                    <string>194.242.2.3</string>
+                    <string>2a07:e340::3</string>
+                </array>
+                <key>ServerURL</key>
+                <string>https://adblock.dns.mullvad.net/dns-query</string>
+            </dict>
+            <key>PayloadDescription</key>
+            <string>Enables system-wide zero-log, ad/tracker-blocking DNS-over-HTTPS (Mullvad DoH) to prevent ISP DNS hijacking, surveillance, and telemetry on iOS.</string>
+            <key>PayloadDisplayName</key>
+            <string>GhostStack Shield - Zero-Log Adblock DoH</string>
+            <key>PayloadIdentifier</key>
+            <string>com.ghostprojects.shield.dns</string>
+            <key>PayloadType</key>
+            <string>com.apple.dnsSettings.managed</string>
+            <key>PayloadUUID</key>
+            <string>8A1F3C28-4F7D-4F7A-9A0B-4D6F7E8A9B0C</string>
+            <key>PayloadVersion</key>
+            <integer>1</integer>
+        </dict>
+    </array>
+    <key>PayloadDescription</key>
+    <string>GhostStack Shield Zero-Telemetry Encrypted &amp; Tracker-Blocking DNS Profile for iOS</string>
+    <key>PayloadDisplayName</key>
+    <string>GhostStack Shield (iOS Zero-Log)</string>
+    <key>PayloadIdentifier</key>
+    <string>com.ghostprojects.shield</string>
+    <key>PayloadRemovalDisallowed</key>
+    <false/>
+    <key>PayloadType</key>
+    <string>Configuration</string>
+    <key>PayloadUUID</key>
+    <string>7B2E4D19-3A6C-4B8F-8C1E-5E7A8B9C0D1E</string>
+    <key>PayloadVersion</key>
+    <integer>1</integer>
+</dict>
+</plist>

@@ -58,7 +58,7 @@ export class SessionCache {
   }
 
   /** Time-to-live for cached IPs in milliseconds (24 hours) */
-  private readonly IP_TTL = 86400000
+  private readonly IP_TTL = 300000
 
   /**
    * Store a discovered IP for a domain.
@@ -67,14 +67,14 @@ export class SessionCache {
    * @param cdn - CDN provider if identified, null otherwise
    * @param method - Discovery method used
    */
-  setIP(domain: string, ip: string, cdn: string | null, method: CachedIPEntry['method']): void {
+  setIP(domain: string, ip: string, cdn: string | null, method: CachedIPEntry['method'], ttlSeconds = 300): void {
     const now = Date.now()
     this.ipCache.set(domain, {
       ip,
       cdn,
       method,
       discoveredAt: now,
-      expiresAt: now + this.IP_TTL
+      expiresAt: now + Math.min(this.IP_TTL, Math.max(0, ttlSeconds * 1000))
     })
   }
 
@@ -83,6 +83,8 @@ export class SessionCache {
    * @param domain - The domain to look up
    * @returns Cached IP entry or null
    */
+  clearIPs(): void { this.ipCache.clear() }
+
   getIP(domain: string): CachedIPEntry | null {
     const entry = this.ipCache.get(domain)
     if (!entry) return null

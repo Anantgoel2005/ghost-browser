@@ -1,7 +1,7 @@
 import { Reader } from '@maxmind/geoip2-node'
 import fs from 'fs'
 import path from 'path'
-import { app, net } from 'electron'
+import { app } from 'electron'
 
 export interface GeoResult {
   ip: string
@@ -73,11 +73,6 @@ export class IpGeolocationService {
       if (fs.existsSync(asnDbPath)) this.asnReader = Reader.openBuffer(fs.readFileSync(asnDbPath))
 
       this.hasLocalDb = !!(this.cityReader || this.asnReader)
-      if (!this.hasLocalDb) {
-        console.info(
-          '[IpGeolocationService] No local GeoLite2 databases — using ip-api.com fallback.'
-        )
-      }
     } catch (e) {
       console.error('[IpGeolocationService] Init failed:', e)
     }
@@ -110,78 +105,22 @@ export class IpGeolocationService {
     return result
   }
 
-  // Async lookup — local DB if available, ip-api.com fallback otherwise
+  // Local DB lookup only — external HTTP geo APIs disabled to preserve anonymity
   public async lookupIpFull(ipAddress: string): Promise<GeoResult> {
     if (!ipAddress) return { ...EMPTY }
-    // ip-api.com free tier does not support IPv6 — skip it
     if (ipAddress.includes(':')) return { ...EMPTY, ip: ipAddress }
     if (this.remoteCache.has(ipAddress)) return this.remoteCache.get(ipAddress)!
-    if (this.hasLocalDb) return this.lookupIp(ipAddress)
-
-    // ip-api.com free tier: no auth, 45 req/min, results cached in memory
-    return new Promise<GeoResult>((resolve) => {
-      const url = `http://ip-api.com/json/${ipAddress}?fields=status,country,countryCode,regionName,city,isp,org,as`
-      const req = net.request(url)
-      let body = ''
-
-      req.on('response', (res) => {
-        res.on('data', (chunk) => {
-          body += chunk.toString()
-        })
-        res.on('end', () => {
-          try {
-            const j = JSON.parse(body)
-            if (j.status === 'success') {
-              const asnStr = (j.as || '').split(' ')[0] // e.g. "AS13335"
-              const result: GeoResult = {
-                ip: ipAddress,
-                region: j.regionName || 'Unknown',
-                country: j.country || 'Unknown',
-                countryCode: j.countryCode || '',
-                city: j.city || 'Unknown',
-                isp: j.isp || 'Unknown',
-                asn: asnStr,
-                cdn: asnToCdn(j.as || '')
-              }
-              this.remoteCache.set(ipAddress, result)
-              resolve(result)
-            } else {
-              resolve({ ...EMPTY, ip: ipAddress })
-            }
-          } catch {
-            resolve({ ...EMPTY, ip: ipAddress })
-          }
-        })
-      })
-
-      req.on('error', () => resolve({ ...EMPTY, ip: ipAddress }))
-      req.end()
-    })
+    if (this.hasLocalDb) {
+      const res = this.lookupIp(ipAddress)
+      this.remoteCache.set(ipAddress, res)
+      return res
+    }
+    return { ...EMPTY, ip: ipAddress }
   }
 
-  // Fetch the user's own outbound IP via ipify.org then geo-lookup it
-  public fetchUserGeo(): Promise<GeoResult> {
-    return new Promise<GeoResult>((resolve) => {
-      const req = net.request('https://api.ipify.org?format=json')
-      let body = ''
-      req.on('response', (res) => {
-        res.on('data', (chunk) => {
-          body += chunk.toString()
-        })
-        res.on('end', () => {
-          try {
-            const { ip } = JSON.parse(body)
-            this.lookupIpFull(ip)
-              .then(resolve)
-              .catch(() => resolve({ ...EMPTY }))
-          } catch {
-            resolve({ ...EMPTY })
-          }
-        })
-      })
-      req.on('error', () => resolve({ ...EMPTY }))
-      req.end()
-    })
+  // Disabled outbound user IP / location probing to preserve anonymity
+  public async fetchUserGeo(): Promise<GeoResult> {
+    return { ...EMPTY }
   }
 }
 

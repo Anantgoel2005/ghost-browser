@@ -3,6 +3,12 @@ resources/tor/
 resources/darkroom.json
 dist
 out
+_site
+release/*.exe
+release/*.zip
+release/*.tar.gz
+release/*.apk
+release/GhostStack-Shield-v1.1-*/
 .DS_Store
 .eslintcache
 *.log*

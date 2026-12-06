@@ -1,6 +1,5 @@
 export interface TaskLogEntry {
   id: string
-  deviceId?: string
   timestamp: number
   url: string
   status: 'success' | 'failed' | 'running'

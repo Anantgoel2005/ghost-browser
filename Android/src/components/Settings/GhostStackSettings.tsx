@@ -1,5 +1,6 @@
 /** GhostStack Settings — Main settings screen */
 import { useState, useEffect } from 'react'
+import { GhostShield } from '../../services/GhostShield'
 import StatusCard from '../GhostStack/StatusCard'
 import StatsBadge from '../GhostStack/StatsBadge'
 import ToggleRow from '../GhostStack/ToggleRow'
@@ -8,6 +9,25 @@ import { DiagnosticsLogList } from '../GhostStack/DiagnosticsLogList'
 export default function GhostStackSettings() {
   const [status, setStatus] = useState<any>(null)
   const [settings, setSettings] = useState<any>(null)
+  const [shieldActive, setShieldActive] = useState<boolean>(false)
+
+  useEffect(() => {
+    GhostShield.getStatus().then((res) => setShieldActive(res?.active || false)).catch(() => {})
+  }, [])
+
+  const toggleDeviceShield = async () => {
+    try {
+      if (shieldActive) {
+        const res = await GhostShield.stopShield()
+        setShieldActive(res.active)
+      } else {
+        const res = await GhostShield.startShield()
+        setShieldActive(res.active)
+      }
+    } catch (err) {
+      console.error('Shield error:', err)
+    }
+  }
 
   useEffect(() => {
     window.api?.ghoststackGetStatus?.().then(setStatus)
@@ -53,6 +73,59 @@ export default function GhostStackSettings() {
         >
           {status?.activeEngine?.toUpperCase() || 'LOADING'}
         </span>
+      </div>
+
+      {/* Device-Wide Shield (Android Local VPN) */}
+      <div
+        style={{
+          background: shieldActive
+            ? 'linear-gradient(135deg, rgba(16,185,129,0.15), rgba(10,10,15,0.9))'
+            : 'rgba(255,255,255,0.03)',
+          border: shieldActive
+            ? '1px solid rgba(16,185,129,0.4)'
+            : '1px solid rgba(255,255,255,0.08)',
+          borderRadius: 12,
+          padding: 16
+        }}
+      >
+        <div className="flex items-center justify-between mb-2">
+          <div className="flex items-center gap-2">
+            <span style={{ fontSize: 18 }}>🛡️</span>
+            <span style={{ fontWeight: 700, fontSize: 15, color: '#fff' }}>Device-Wide Shield</span>
+          </div>
+          <span
+            style={{
+              fontSize: 10,
+              fontFamily: 'monospace',
+              padding: '2px 8px',
+              borderRadius: 999,
+              background: shieldActive ? '#059669' : '#374151',
+              color: '#fff',
+              fontWeight: 600
+            }}
+          >
+            {shieldActive ? 'PROTECTED' : 'OFF'}
+          </span>
+        </div>
+        <p style={{ fontSize: 12, color: '#888', marginBottom: 12, lineHeight: 1.4 }}>
+          Protects all Android apps (Chrome, YouTube, Telegram, Instagram, games) with TLS SNI fragmentation & DoH over Wi-Fi and 5G.
+        </p>
+        <button
+          onClick={toggleDeviceShield}
+          style={{
+            width: '100%',
+            padding: '10px 16px',
+            borderRadius: 8,
+            border: 'none',
+            background: shieldActive ? '#ef4444' : '#10b981',
+            color: '#fff',
+            fontWeight: 700,
+            fontSize: 13,
+            cursor: 'pointer'
+          }}
+        >
+          {shieldActive ? 'Pause Device Shield' : 'Activate Device Shield (VPN)'}
+        </button>
       </div>
 
       <StatusCard

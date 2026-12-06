@@ -1,0 +1,483 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>GHOSTSTACK::SHIELD // Zero-Telemetry DPI Circumvention</title>
+  <meta name="description" content="Userland DPI evasion and RFC 8484 HTTP/2 wire DoH toolkit for Windows, Android, and iOS. Zero telemetry, 2ms SplitCast, fail-closed Tor SOCKS5h.">
+  <link rel="icon" href="./assets/favicon.ico" type="image/x-icon">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div class="bg-grid" aria-hidden="true"></div>
+  <div class="scanlines" aria-hidden="true"></div>
+
+  <!-- Top Bar -->
+  <nav class="navbar">
+    <div class="container nav-inner">
+      <a href="#top" class="brand">
+        <img src="./assets/icon.png" alt="GhostStack">
+        <span>GHOSTSTACK::<span class="brand-accent">SHIELD</span></span>
+      </a>
+
+      <div class="nav-links">
+        <a href="#modules">./MODULES</a>
+        <a href="#trace">./PACKET_TRACE</a>
+        <a href="#matrix">./THREAT_MATRIX</a>
+        <a href="#manifest">./MANIFEST</a>
+        <a href="./spec.html">./SPEC</a>
+      </div>
+
+      <div class="nav-actions">
+        <span class="sys-tag"><span class="dot"></span> 0x00_TELEMETRY</span>
+        <a href="#manifest" class="btn btn-primary btn-sm">DOWNLOAD</a>
+      </div>
+    </div>
+  </nav>
+
+  <!-- Hero & Interactive Dissector -->
+  <header class="hero" id="top">
+    <div class="container hero-grid">
+      <div>
+        <div class="prompt-line">root@ghoststack:~$ ./shield --mode=turbo --doh=rfc8484 --logs=null<span class="cursor-block" aria-hidden="true">_</span></div>
+        <h1>Desync Middleboxes.<br><span class="hl">Leave Zero Footprint.</span></h1>
+        <p class="hero-sub">
+          Pure userland DPI circumvention and RFC-8484 HTTP/2 encrypted DNS for Windows, Linux, Android, and iOS. Breaks SNI inspection in 2ms, drops third-party trackers before SYN, and optionally locks egress into fail-closed Tor SOCKS5h.
+        </p>
+
+        <div class="hero-ctas">
+          <a id="heroDownloadBtn" href="#manifest" class="btn btn-primary">
+            <span id="heroDownloadLabel">GET WIN64_SETUP.EXE</span>
+          </a>
+          <a href="./spec.html" class="btn">READ PROTOCOL SPEC</a>
+        </div>
+
+        <div class="hero-flags">
+          <span>[MIT_OPEN_SOURCE]</span>
+          <span>[NO_KERNEL_DRIVERS]</span>
+          <span>[EPHEMERAL_RAM_ONLY]</span>
+        </div>
+      </div>
+
+      <!-- Interactive TCP / SOCKS5h Frame Dissector -->
+      <div id="dissectorPanel" class="dissector panel panel-bracket" aria-label="Live Frame Dissector">
+        <div class="dissector-bar">
+          <span>FRAME_DISSECTOR // 127.0.0.1:18080</span>
+          <span id="stageBadge" style="color: var(--green);">TCP_NODELAY + 2ms</span>
+        </div>
+
+        <div class="mode-tabs">
+          <button type="button" id="tabTurbo" class="mode-tab active-turbo">[01] TURBO_SPLIT</button>
+          <button type="button" id="tabTor" class="mode-tab">[02] TOR_SOCKS5H</button>
+        </div>
+
+        <div class="dissector-body">
+          <div class="hex-row">
+            <span>OUTBOUND WIRE BUFFER</span>
+            <span>PROTO: TCP/443</span>
+          </div>
+
+          <div id="hexDump" class="hex-dump">
+            <span class="hx-seg1">16</span>
+            <span class="hx-gap">[+2ms GAP]</span>
+            <span class="hx-seg2">03 01 02 00 01 00 ... EXT[0x0000 SNI]</span>
+          </div>
+
+          <div class="wire-visual">
+            <div class="ep-box">
+              <strong>CLIENT_SOCKET</strong>
+              <span>TCP_NODELAY=1</span>
+            </div>
+
+            <div class="wire-track">
+              <div id="wireLine" class="wire-line"></div>
+              <span id="chip1" class="packet-chip">0x16 [1B]</span>
+              <span id="chip2" class="packet-chip p2">+2ms REST</span>
+            </div>
+
+            <div class="ep-box">
+              <strong id="destTitle">ORIGIN_443</strong>
+              <span id="destSub">DPI BYPASSED</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="dissector-stats">
+          <div class="dstat">
+            <strong id="mSpeed">2ms SPLIT</strong>
+            <span>HANDSHAKE</span>
+          </div>
+          <div class="dstat">
+            <strong id="mDns">H2_WIRE</strong>
+            <span id="mDnsSub">MULLVAD_DNS</span>
+          </div>
+          <div class="dstat">
+            <strong id="mPrivacy">0x00_LOG</strong>
+            <span id="mPrivacySub">DISK_TRACE</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <!-- Core Modules -->
+  <section id="modules">
+    <div class="container">
+      <div class="section-head">
+        <div>
+          <div class="section-kicker">// 01_CORE_MODULES</div>
+          <h2>System Subsystems</h2>
+        </div>
+        <p>Minimal-footprint network primitives executing entirely inside local userland without remote proxy infrastructure.</p>
+      </div>
+
+      <div class="spec-grid">
+        <article class="spec-cell">
+          <div class="spec-id">MOD_01 // SPLITCAST</div>
+          <h3>2ms ClientHello Segmentation</h3>
+          <p>Enforces <code>TCP_NODELAY</code> on outbound sockets and splits the initial <code>0x16</code> TLS record across separate TCP writes with a 2ms gap—eliminating legacy 50ms per-connection stalls.</p>
+        </article>
+
+        <article class="spec-cell">
+          <div class="spec-id">MOD_02 // RFC_8484</div>
+          <h3>Binary HTTP/2 Wire DoH</h3>
+          <p>Posts raw <code>application/dns-message</code> packets directly to Anycast IPs (Mullvad <code>194.242.2.3</code>, Cloudflare <code>1.1.1.1</code>, Quad9 <code>9.9.9.9</code>) over persistent H2 sessions.</p>
+        </article>
+
+        <article class="spec-cell">
+          <div class="spec-id">MOD_03 // SOCKS5H</div>
+          <h3>Fail-Closed Tor Kill-Switch</h3>
+          <p>Detects local Tor daemons (<code>:9050/:9150</code>) and forwards <code>ATYP=0x03</code> domain tunnels so exit nodes handle DNS. Drops direct egress with <code>503</code> if Tor goes offline.</p>
+        </article>
+
+        <article class="spec-cell">
+          <div class="spec-id">MOD_04 // OPSEC</div>
+          <h3>Zero Telemetry &amp; Ephemeral UI</h3>
+          <p>Zero outbound beacons, zero device IDs, zero disk logs. The Windows operator console spawns Edge with <code>--inprivate</code> inside an isolated temp profile wiped on exit.</p>
+        </article>
+
+        <article class="spec-cell">
+          <div class="spec-id">MOD_05 // FILTER</div>
+          <h3>Pre-Handshake Tracker Drop</h3>
+          <p>Terminates known analytics/telemetry domains at proxy ingest (<code>403</code>/<code>204</code>), strips <code>utm_*</code>, <code>fbclid</code>, <code>X-Client-Data</code>, and injects <code>Sec-GPC: 1</code>.</p>
+        </article>
+
+        <article class="spec-cell">
+          <div class="spec-id">MOD_06 // PORTABLE</div>
+          <h3>Smart App Control Safe</h3>
+          <p>Executes inside an official signed <code>node.exe</code> runtime with dynamic port fallback and automatic WinINet/Registry restoration on shutdown.</p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <!-- Packet Trace Comparison -->
+  <section id="trace">
+    <div class="container">
+      <div class="section-head">
+        <div>
+          <div class="section-kicker">// 02_WIRE_BEHAVIOR</div>
+          <h2>Middlebox Desynchronization</h2>
+        </div>
+        <p>Why unencrypted DNS and contiguous TLS ClientHello frames fail against shallow ISP inspection boxes.</p>
+      </div>
+
+      <div class="trace-split">
+        <div class="trace-box bad">
+          <div class="trace-head">
+            <span>PLAIN OS NETWORK STACK</span>
+            <span style="color: var(--red);">[TCP_RST_INJECTED]</span>
+          </div>
+          <ul class="step-list">
+            <li><span class="step-tag">01</span><span>UDP port 53 DNS lookup exposes hostname in plaintext to local ISP resolver.</span></li>
+            <li><span class="step-tag">02</span><span>TLS ClientHello (<code>0x16</code>) transmits full SNI extension inside Segment 1.</span></li>
+            <li><span class="step-tag">03</span><span>Passive DPI extracts SNI string, matches filter list, and tears down the socket.</span></li>
+          </ul>
+        </div>
+
+        <div class="trace-box good">
+          <div class="trace-head">
+            <span>GHOSTSTACK::SHIELD PIPELINE</span>
+            <span style="color: var(--green);">[STREAM_ESTABLISHED]</span>
+          </div>
+          <ul class="step-list">
+            <li><span class="step-tag">01</span><span>Hedged HTTP/2 RFC-8484 POST resolves destination IP directly via Anycast DoH IP.</span></li>
+            <li><span class="step-tag">02</span><span>Writes 1-byte header prefix immediately with <code>TCP_NODELAY</code>, holding SNI bytes for 2ms.</span></li>
+            <li><span class="step-tag">03</span><span>Stateless middlebox skips fragmented frame; origin server reassembles full TLS handshake.</span></li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Threat Surface Matrix -->
+  <section id="matrix">
+    <div class="container">
+      <div class="section-head">
+        <div>
+          <div class="section-kicker">// 03_THREAT_MATRIX</div>
+          <h2>Operational Trade-Offs</h2>
+        </div>
+        <p>Honest threat-model boundaries across Turbo direct circumvention, Tor onion routing, and commercial VPNs.</p>
+      </div>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>VECTOR / PROPERTY</th>
+              <th>GHOSTSTACK [TURBO]</th>
+              <th>GHOSTSTACK [TOR_5H]</th>
+              <th>COMMERCIAL_VPNS</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>HANDSHAKE_OVERHEAD</td>
+              <td class="yes">2ms MICRO-SPLIT</td>
+              <td class="mid">3-HOP ONION RTT</td>
+              <td class="mid">TUNNEL + SERVER HOP</td>
+            </tr>
+            <tr>
+              <td>HOST_IP_EXPOSURE</td>
+              <td class="no">EXPOSED TO ORIGIN</td>
+              <td class="yes">MASKED BY TOR EXIT</td>
+              <td class="yes">MASKED BY VPN EXIT</td>
+            </tr>
+            <tr>
+              <td>DNS_LEAK_DEFENSE</td>
+              <td class="yes">RFC-8484 DIRECT IP</td>
+              <td class="yes">REMOTE TOR EXIT DNS</td>
+              <td class="mid">PROVIDER RESOLVER</td>
+            </tr>
+            <tr>
+              <td>TELEMETRY_SURFACE</td>
+              <td class="yes">0 BYTES / AUDITED</td>
+              <td class="yes">0 BYTES / KILL-SWITCH</td>
+              <td class="no">CLOSED SERVER LOGS</td>
+            </tr>
+            <tr>
+              <td>KERNEL_SURFACE</td>
+              <td class="yes">USERLAND ONLY</td>
+              <td class="yes">USERLAND ONLY</td>
+              <td class="no">SYS / TUN DRIVERS</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- Release Manifest / Downloads -->
+  <section id="manifest">
+    <div class="container">
+      <div class="section-head">
+        <div>
+          <div class="section-kicker">// 04_RELEASE_MANIFEST</div>
+          <h2>Verified Artifacts</h2>
+        </div>
+        <p>Verify cryptographic integrity before execution.</p>
+      </div>
+
+      <div class="manifest-cmd">
+        PS&gt; Get-FileHash .\GhostStack-Shield-Setup-v1.1.exe -Algorithm SHA256
+      </div>
+
+      <div class="downloads-grid">
+        <div class="dl-card featured">
+          <div>
+            <div class="dl-head">
+              <h3>GhostStack-Shield-Setup-v1.1.exe</h3>
+              <span class="dl-tag">WIN64_INSTALLER</span>
+            </div>
+            <p style="font-size: 13px; color: var(--muted); margin: 10px 0 12px;">
+              Inno Setup deployment package with Start Menu &amp; Desktop shortcuts, SAC-safe signed runtime, and uninstall proxy cleanup.
+            </p>
+            <div class="dl-meta">
+              <span>TARGET: WIN10/11_X64</span>
+              <span>SIZE: 22.28 MB</span>
+              <span>BUILD: ZERO_TELEMETRY</span>
+            </div>
+          </div>
+
+          <div style="display: flex; flex-direction: column; gap: 8px;">
+            <div class="sha-box">
+              <span class="sha-text">SHA256: f31bcf322a319ea6470c7265bad645c3c51315ca4e3d527b1e9522dc4f2f7b3f</span>
+              <button type="button" class="copy-btn" data-copy="f31bcf322a319ea6470c7265bad645c3c51315ca4e3d527b1e9522dc4f2f7b3f">COPY</button>
+            </div>
+            <a href="./release/GhostStack-Shield-Setup-v1.1.exe" download class="btn btn-primary">DOWNLOAD .EXE</a>
+          </div>
+        </div>
+
+        <div class="dl-card">
+          <div>
+            <div class="dl-head">
+              <h3>GhostStack-Shield-v1.1-linux-x64.tar.gz</h3>
+              <span class="dl-tag">LINUX_X64</span>
+            </div>
+            <p style="font-size: 13px; color: var(--muted); margin: 10px 0 12px;">
+              Self-contained Linux x64 tarball with bundled Node.js v22 runtime, GNOME/KDE auto-proxy, <code>install.sh</code>, and headless <code>--no-gui</code> CLI flag.
+            </p>
+            <div class="dl-meta">
+              <span>TARGET: LINUX_X64</span>
+              <span>SIZE: 42.84 MB</span>
+              <span>FORMAT: TAR.GZ</span>
+            </div>
+          </div>
+
+          <div style="display: flex; flex-direction: column; gap: 8px;">
+            <div class="sha-box">
+              <span class="sha-text">SHA256: a2904c992157b4b2261df8a90b346d1c47a0a9134a4aac4106393aa9e19484e4</span>
+              <button type="button" class="copy-btn" data-copy="a2904c992157b4b2261df8a90b346d1c47a0a9134a4aac4106393aa9e19484e4">COPY</button>
+            </div>
+            <a href="./release/GhostStack-Shield-v1.1-linux-x64.tar.gz" download class="btn">DOWNLOAD .TAR.GZ</a>
+          </div>
+        </div>
+
+        <div class="dl-card">
+          <div>
+            <div class="dl-head">
+              <h3>GhostStack-Shield-v1.1-win-x64.zip</h3>
+              <span class="dl-tag">WIN64_PORTABLE</span>
+            </div>
+            <p style="font-size: 13px; color: var(--muted); margin: 10px 0 12px;">
+              Standalone zero-install folder containing bundled <code>node.exe</code>, InPrivate HUD app, and debug launcher script.
+            </p>
+            <div class="dl-meta">
+              <span>TARGET: WIN10/11_X64</span>
+              <span>SIZE: 31.72 MB</span>
+              <span>FORMAT: ZIP</span>
+            </div>
+          </div>
+
+          <div style="display: flex; flex-direction: column; gap: 8px;">
+            <div class="sha-box">
+              <span class="sha-text">SHA256: 8ffe35dc37c906dd240eb0184e9498c8ccf9b26b78f60b71244eb8b60b8ab970</span>
+              <button type="button" class="copy-btn" data-copy="8ffe35dc37c906dd240eb0184e9498c8ccf9b26b78f60b71244eb8b60b8ab970">COPY</button>
+            </div>
+            <a href="./release/GhostStack-Shield-v1.1-win-x64.zip" download class="btn">DOWNLOAD .ZIP</a>
+          </div>
+        </div>
+
+        <div class="dl-card">
+          <div>
+            <div class="dl-head">
+              <h3>GhostStack-Shield-Android.apk</h3>
+              <span class="dl-tag">ANDROID_VPN</span>
+            </div>
+            <p style="font-size: 13px; color: var(--muted); margin: 10px 0 12px;">
+              Unrooted <code>VpnService</code> local loopback proxy with 2ms SplitCast, Anycast DoH failover, tracker drop, and 32KB pipe buffers.
+            </p>
+            <div class="dl-meta">
+              <span>TARGET: ANDROID_10+</span>
+              <span>SIZE: 5.00 MB</span>
+              <span>FORMAT: APK</span>
+            </div>
+          </div>
+
+          <div style="display: flex; flex-direction: column; gap: 8px;">
+            <div class="sha-box">
+              <span class="sha-text">SHA256: 5e33a8f0a56010c7d07ce98efbf00fed559ad1a8c5655d5641699d7fe439c0d3</span>
+              <button type="button" class="copy-btn" data-copy="5e33a8f0a56010c7d07ce98efbf00fed559ad1a8c5655d5641699d7fe439c0d3">COPY</button>
+            </div>
+            <a href="./release/GhostStack-Shield-Android.apk" download class="btn">DOWNLOAD .APK</a>
+          </div>
+        </div>
+
+        <div class="dl-card span-2">
+          <div>
+            <div class="dl-head">
+              <h3>GhostStack-Shield-iOS.mobileconfig</h3>
+              <span class="dl-tag">IOS_DOH_PROFILE</span>
+            </div>
+            <p style="font-size: 13px; color: var(--muted); margin: 10px 0 12px;">
+              Apple <code>com.apple.dnsSettings.managed</code> payload enforcing Mullvad Adblock Zero-Log DoH system-wide.
+            </p>
+            <div class="dl-meta">
+              <span>TARGET: IOS_14+</span>
+              <span>SIZE: 1.94 KB</span>
+              <span>FORMAT: PLIST</span>
+            </div>
+          </div>
+
+          <div style="display: flex; flex-direction: column; gap: 8px;">
+            <div class="sha-box">
+              <span class="sha-text">SHA256: b5e32bd4661eb8c86e47a56b773c82d9e31650977277494b44ad1475ad396132</span>
+              <button type="button" class="copy-btn" data-copy="b5e32bd4661eb8c86e47a56b773c82d9e31650977277494b44ad1475ad396132">COPY</button>
+            </div>
+            <a href="./release/GhostStack-Shield-iOS.mobileconfig" download class="btn">DOWNLOAD .MOBILECONFIG</a>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- FAQ -->
+  <section id="faq">
+    <div class="container">
+      <div class="section-head">
+        <div>
+          <div class="section-kicker">// 05_OPERATOR_FAQ</div>
+          <h2>Operational Notes</h2>
+        </div>
+      </div>
+
+      <div class="faq-list">
+        <div class="faq-item open">
+          <button type="button" class="faq-q">
+            <span>Q01 // Is any telemetry or domain history collected?</span>
+            <span class="faq-chevron">[-]</span>
+          </button>
+          <div class="faq-a">
+            No. Remote relay workers, device identifier files, external IP geolocation calls, and persistent log files have been eradicated. Counters stay strictly volatile in RAM.
+          </div>
+        </div>
+
+        <div class="faq-item">
+          <button type="button" class="faq-q">
+            <span>Q02 // When should I switch from TURBO_SPLIT to TOR_SOCKS5H?</span>
+            <span class="faq-chevron">[+]</span>
+          </button>
+          <div class="faq-a">
+            Use <code>TURBO_SPLIT</code> to defeat ISP DNS poisoning and passive SNI blocking at full connection speed. Switch to <code>TOR_SOCKS5H</code> whenever you need to conceal your source IP from the destination server itself.
+          </div>
+        </div>
+
+        <div class="faq-item">
+          <button type="button" class="faq-q">
+            <span>Q03 // Why 2ms split delay instead of 50ms?</span>
+            <span class="faq-chevron">[+]</span>
+          </button>
+          <div class="faq-a">
+            With <code>TCP_NODELAY</code> active, flushing the 1-byte TLS record prefix and waiting 2ms separates TCP frames cleanly without adding 50ms latency across dozens of parallel assets. Strict middleboxes can be tuned up via the config slider.
+          </div>
+        </div>
+
+        <div class="faq-item">
+          <button type="button" class="faq-q">
+            <span>Q04 // What happens if GhostStack terminates?</span>
+            <span class="faq-chevron">[+]</span>
+          </button>
+          <div class="faq-a">
+            Exit handlers reset Windows Registry <code>ProxyEnable</code> to <code>0</code> / GNOME &amp; KDE proxy mode to <code>none</code>, close open H2 DoH pools, and purge the ephemeral HUD temp directory.
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <footer>
+    <div class="container footer-inner">
+      <div>GHOSTSTACK::SHIELD // MIT OPEN SOURCE // ZERO TELEMETRY</div>
+      <div class="footer-links">
+        <a href="./spec.html">PROTOCOL_SPEC</a>
+        <a href="./SECURITY.md">SECURITY.MD</a>
+        <a href="./CONTRIBUTING.md">CONTRIBUTING.MD</a>
+        <a href="#manifest">MANIFEST</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="./app.js"></script>
+</body>
+</html>

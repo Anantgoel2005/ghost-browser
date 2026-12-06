@@ -15,18 +15,33 @@ import { windowInstances, type WindowInstance } from './index'
 import fs from 'fs'
 import path from 'path'
 import { app } from 'electron'
+import crypto from 'node:crypto'
+import { z } from 'zod'
+import { sameSecret } from '../shared/security'
 
 let wss: WebSocketServer | null = null
 let bridgePort = 0
+let bridgeToken = ''
+const commandSchema = z.object({
+  id: z.union([z.string().max(100), z.number().finite()]),
+  method: z.string().max(100),
+  params: z.record(z.string(), z.unknown()).optional()
+})
+const paramsSchema = z.object({
+  tabId: z.string().max(100).optional(), url: z.string().max(8192).optional(),
+  code: z.string().max(100_000).optional(), selector: z.string().max(4096).optional(),
+  text: z.string().max(100_000).optional(), timeout: z.number().int().min(1).max(30_000).optional(),
+  format: z.enum(['text', 'html']).optional(), settings: z.record(z.string(), z.unknown()).optional()
+}).strict()
 
 /** Port file so the MCP process knows where to connect. */
 function portFilePath(): string {
-  return path.join(app.getPath('userData'), 'mcp-bridge-port')
+  return path.join(app.getPath('userData'), 'mcp-bridge.json')
 }
 
 /** Get the active window instance (first one, or null). */
 function getActiveInstance(): WindowInstance | null {
-  return windowInstances.length > 0 ? windowInstances[0] : null
+  return windowInstances.find(inst => inst.mainWindow.isFocused()) ?? windowInstances[0] ?? null
 }
 
 // ─── Command Handlers ────────────────────────────────────────────────────────
@@ -192,32 +207,32 @@ const handlers: Record<string, Handler> = {
     const inst = getActiveInstance()
     if (!inst) throw new Error('No browser window open')
     // The orchestrator registers its own IPC handler; reuse internal logic
-    return await (inst.ghostStack as any).getStatus?.() ?? { error: 'status unavailable' }
+    return inst.ghostStack.getStatus()
   },
 
   'ghoststack.getSettings': async () => {
     const inst = getActiveInstance()
     if (!inst) throw new Error('No browser window open')
-    return await (inst.ghostStack as any).getSettings?.() ?? {}
+    return inst.ghostStack.getSettings()
   },
 
   'ghoststack.updateSettings': async (params) => {
     const inst = getActiveInstance()
     if (!inst) throw new Error('No browser window open')
-    ;(inst.ghostStack as any).updateSettings?.(params.settings)
+    inst.ghostStack.updateSettings(params.settings)
     return { success: true }
   },
 
   'ghoststack.getBlockingStats': async () => {
     const inst = getActiveInstance()
     if (!inst) throw new Error('No browser window open')
-    return await (inst.ghostStack as any).getBlockingStats?.() ?? {}
+    return inst.ghostStack.getBlockingEngine().getStats()
   },
 
   'ghoststack.clearData': async () => {
     const inst = getActiveInstance()
     if (!inst) throw new Error('No browser window open')
-    ;(inst.ghostStack as any).clearAllData?.()
+    await inst.ghostStack.clearAllData()
     return { success: true }
   }
 }
@@ -242,17 +257,24 @@ function resolveWebContents(tabId?: string): Electron.WebContents {
 async function handleMessage(ws: WebSocket, raw: string): Promise<void> {
   let id: string | number | null = null
   try {
-    const msg = JSON.parse(raw)
+    const msg = commandSchema.parse(JSON.parse(raw))
     id = msg.id ?? null
-    const handler = handlers[msg.method]
+    const handler = Object.hasOwn(handlers, msg.method) ? handlers[msg.method] : undefined
     if (!handler) {
       ws.send(JSON.stringify({ id, error: `Unknown method: ${msg.method}` }))
       return
     }
-    const result = await handler(msg.params || {})
+    const params = paramsSchema.parse(msg.params || {})
+    for (const field of ({ 'tabs.navigate': ['url'], 'page.executeJs': ['code'],
+      'page.click': ['selector'], 'page.type': ['selector', 'text'],
+      'page.waitFor': ['selector'], 'ghoststack.updateSettings': ['settings'] } as Record<string, string[]>)[msg.method] ?? []) {
+      if (params[field as keyof typeof params] === undefined) throw new Error('Missing parameter: ' + field)
+    }
+    const result = await handler(params)
+    if (ws.readyState !== WebSocket.OPEN) return
     ws.send(JSON.stringify({ id, result }))
   } catch (err: any) {
-    ws.send(JSON.stringify({ id, error: err.message || String(err) }))
+    if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ id, error: err.message || String(err) }))
   }
 }
 
@@ -261,17 +283,24 @@ async function handleMessage(ws: WebSocket, raw: string): Promise<void> {
  * Returns the port it is listening on.
  */
 export function startMcpBridge(): Promise<number> {
+  if (wss) return Promise.resolve(bridgePort)
+  bridgeToken = crypto.randomBytes(32).toString('hex')
   return new Promise((resolve, reject) => {
     // Use port 0 to let the OS assign a free port
-    wss = new WebSocketServer({ host: '127.0.0.1', port: 0 }, () => {
+    wss = new WebSocketServer({ host: '127.0.0.1', port: 0, maxPayload: 256 * 1024,
+      verifyClient: ({ req }) => !req.headers.origin &&
+        sameSecret(req.headers.authorization, `Bearer ${bridgeToken}`)
+    }, () => {
       const addr = wss!.address()
       if (typeof addr === 'object' && addr) {
         bridgePort = addr.port
         // Write port to file so the MCP server process can discover it
         try {
-          fs.writeFileSync(portFilePath(), String(bridgePort), 'utf8')
+          fs.writeFileSync(portFilePath(), JSON.stringify({ version: 1, port: bridgePort, token: bridgeToken }), { mode: 0o600 })
         } catch (e) {
-          console.error('[MCP Bridge] Failed to write port file:', e)
+          wss?.close()
+          reject(e)
+          return
         }
         console.log(`[MCP Bridge] Listening on ws://127.0.0.1:${bridgePort}`)
         resolve(bridgePort)
@@ -281,11 +310,17 @@ export function startMcpBridge(): Promise<number> {
     })
 
     wss.on('connection', (ws) => {
+      let busy = false
+      let requests = 0
+      const timer = setInterval(() => { requests = 0 }, 60_000)
       console.log('[MCP Bridge] Client connected')
       ws.on('message', (data) => {
-        handleMessage(ws, data.toString())
+        if (busy || ++requests > 120) { ws.close(1008, 'Rate limit'); return }
+        busy = true
+        void handleMessage(ws, data.toString()).finally(() => { busy = false })
       })
       ws.on('close', () => {
+        clearInterval(timer)
         console.log('[MCP Bridge] Client disconnected')
       })
     })
@@ -300,9 +335,12 @@ export function startMcpBridge(): Promise<number> {
 /** Stop the MCP bridge. */
 export function stopMcpBridge(): void {
   if (wss) {
+    for (const client of wss.clients) client.terminate()
     wss.close()
     wss = null
   }
+  bridgePort = 0
+  bridgeToken = ''
   try {
     fs.unlinkSync(portFilePath())
   } catch {}

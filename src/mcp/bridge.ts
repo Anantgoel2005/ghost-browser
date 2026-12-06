@@ -13,7 +13,7 @@ let requestId = 0
 const pending = new Map<number, { resolve: (v: any) => void; reject: (e: Error) => void }>()
 
 /** Discover the port by reading the port file written by the Electron process. */
-function discoverPort(): number {
+function discoverPort(): { port: number; token: string } {
   // Electron stores userData in platform-specific locations
   const possiblePaths = [
     // Windows: %APPDATA%/ghost-browser
@@ -24,11 +24,12 @@ function discoverPort(): number {
     path.join(os.homedir(), '.config', 'ghost-browser', 'mcp-bridge-port')
   ]
 
-  for (const p of possiblePaths) {
+  for (const p of possiblePaths.map(p => p.replace(/ghost-browser([/\\])mcp-bridge-port$/, 'chakravyuh$1mcp-bridge.json'))) {
     try {
       const content = fs.readFileSync(p, 'utf8').trim()
-      const port = parseInt(content, 10)
-      if (port > 0 && port < 65536) return port
+      const { port, token, version } = JSON.parse(content)
+      if (version === 1 && Number.isInteger(port) && port > 0 && port < 65536 &&
+          typeof token === 'string' && /^[a-f0-9]{64}$/.test(token)) return { port, token }
     } catch {
       // Try next path
     }
@@ -41,12 +42,20 @@ function discoverPort(): number {
 }
 
 /** Connect to the Ghost Browser bridge. */
+let connecting: Promise<void> | null = null
 export async function connect(): Promise<void> {
   if (ws && ws.readyState === WebSocket.OPEN) return
+  if (connecting) return connecting
+  connecting = openConnection().finally(() => { connecting = null })
+  return connecting
+}
 
-  const port = discoverPort()
+async function openConnection(): Promise<void> {
+
+  const { port, token } = discoverPort()
   return new Promise((resolve, reject) => {
-    const socket = new WebSocket(`ws://127.0.0.1:${port}`)
+    const socket = new WebSocket(`ws://127.0.0.1:${port}`, { headers: { Authorization: `Bearer ${token}` },
+      handshakeTimeout: 5000, maxPayload: 16 * 1024 * 1024 })
 
     socket.on('open', () => {
       ws = socket

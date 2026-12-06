@@ -58,7 +58,7 @@ export class QuicTransport {
       }
 
       return {
-        success: true,
+        success: false,
         protocol: 'h3',
         latencyMs: Date.now() - start
       }
@@ -137,7 +137,7 @@ export class QuicTransport {
             host: ip,
             port,
             servername: domain,
-            rejectUnauthorized: false,
+            rejectUnauthorized: true,
             timeout: 3000
           },
           () => {

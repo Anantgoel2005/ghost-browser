@@ -74,7 +74,7 @@ export default function CommandPalette() {
       item(
         'new-tab',
         'Open a new tab',
-        'Start from the Ghost Nexus workspace',
+        'Start from the Ghost Browser workspace',
         'Quick actions',
         '+',
         () => browser.createNewTab(),
@@ -94,16 +94,16 @@ export default function CommandPalette() {
         ['undo restore history']
       ),
       item(
-        'mayasabha',
-        'Open Mayasabha (Secret Sanctum)',
-        `${rooms.length} saved ${rooms.length === 1 ? 'sanctum' : 'sanctums'} · encrypted chat`,
+        'dark-room',
+        'Open Dark Room',
+        `${rooms.length} saved ${rooms.length === 1 ? 'room' : 'rooms'} · encrypted chat`,
         'Quick actions',
         '◇',
         () => {
           if (!state.darkRoomOpen) dispatch({ type: 'TOGGLE_DARK_ROOM' })
         },
         undefined,
-        ['mayasabha darkroom chat tor private messages encrypted']
+        ['chat tor private messages']
       ),
       item(
         'split',
@@ -232,7 +232,7 @@ export default function CommandPalette() {
         item(
           `tab-${tab.id}`,
           tab.title || 'New Tab',
-          tab.url.startsWith('ghost:') ? 'Ghost Nexus' : host(tab.url),
+          tab.url.startsWith('ghost:') ? 'Ghost Browser' : host(tab.url),
           'Open tabs',
           tab.favicon || '↗',
           () => browser.switchTab(tab.id),
@@ -289,15 +289,15 @@ export default function CommandPalette() {
       results.push(
         item(
           `room-${room.code}`,
-          `Mayasabha ${room.code}`,
+          `Dark Room ${room.code}`,
           `Last active ${new Date(room.lastActiveAt).toLocaleDateString()}`,
-          'Mayasabha',
+          'Dark Room',
           '◇',
           () => {
             if (!state.darkRoomOpen) dispatch({ type: 'TOGGLE_DARK_ROOM' })
           },
           undefined,
-          [room.code, room.handle, 'chat room message mayasabha']
+          [room.code, room.handle, 'chat room message']
         )
       )
     )
@@ -313,7 +313,7 @@ export default function CommandPalette() {
             (scope === 'tabs' && ['Open tabs', 'Recent history'].includes(entry.category)) ||
             (scope === 'bookmarks' && entry.category === 'Bookmarks') ||
             (scope === 'actions' &&
-              !['Open tabs', 'Recent history', 'Bookmarks', 'Mayasabha'].includes(entry.category))
+              !['Open tabs', 'Recent history', 'Bookmarks', 'Dark Room'].includes(entry.category))
         )
         .map((entry, order) => ({
           entry,

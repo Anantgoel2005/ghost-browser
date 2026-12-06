@@ -92,7 +92,7 @@ const initialState: BrowserState = {
   ghoststackStatus: null,
   uiSettings: {
     theme: getInitialTheme(),
-    accentColor: '#7c6cff',
+    accentColor: '#e63946',
     compactMode: false,
     transparency: 80
   },
@@ -366,6 +366,7 @@ export function BrowserProvider({ children }: { children: ReactNode }) {
       dispatch({ type: 'SET_UI_SETTINGS', payload: { theme: theme as any } })
     })
 
+    const clearListener = api.onDataCleared(() => dispatch({ type: 'CLEAR_HISTORY' }))
     // Tab events
     api.onTabCreated((tab: unknown) => {
       const t = tab as Tab
@@ -415,6 +416,7 @@ export function BrowserProvider({ children }: { children: ReactNode }) {
     api.onFindResult?.((result) => dispatch({ type: 'SET_FIND_RESULT', payload: result }))
     api.onFindOpen?.(() => dispatch({ type: 'SET_FIND_OPEN', payload: true }))
     api.onZoomChanged?.((percent) => dispatch({ type: 'SET_ZOOM', payload: percent }))
+    return clearListener
   }, [])
 
   const createNewTab = useCallback((url?: string) => {

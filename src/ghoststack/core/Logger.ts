@@ -133,16 +133,20 @@ function writeLine(level: string, args: any[]): void {
 export type LogLevel = 'DEBUG' | 'INFO' | 'WARN' | 'ERROR'
 
 /**
- * Initialise the persistent logger.
- * Call once from main/index.ts before any other code runs.
- * This monkey-patches console.log/warn/error so ALL existing
- * log calls are automatically persisted to disk.
+ * Initialise the logger.
+ * Zero-disk-log default for true anonymity: keeps output volatile in memory/console
+ * unless GHOSTSTACK_DEBUG_DISK_LOGS=1 is explicitly set.
  */
 export function initLogger(): void {
   if (initialized) return
   initialized = true
 
-  // Monkey-patch console so every console.log call is persisted
+  const persistToDisk = process.env.GHOSTSTACK_DEBUG_DISK_LOGS === '1'
+  if (!persistToDisk) {
+    return
+  }
+
+  // Monkey-patch console only when opt-in disk debugging is enabled
   console.log = (...args: any[]) => {
     _origLog(...args)
     writeLine('INFO', args)
@@ -179,7 +183,7 @@ export function initLogger(): void {
     _origError('[UnhandledRejection]', reason)
   })
 
-  console.log(`[Logger] Persistent logging initialised → ${ensureLogDir()}`)
+  console.log(`[Logger] Opt-in disk logging initialised → ${ensureLogDir()}`)
 }
 
 /**

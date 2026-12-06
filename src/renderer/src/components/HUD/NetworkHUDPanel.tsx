@@ -1,4 +1,4 @@
-/** ShieldStack Network HUD Panel — expanded overlay */
+/** GhostStack Network HUD Panel — expanded overlay */
 
 interface Props {
   status: any
@@ -59,7 +59,7 @@ export default function NetworkHUDPanel({ status }: Props) {
             }}
           />
           <span style={{ fontSize: 13, fontWeight: 600, color: '#fff' }}>
-            ShieldStack {ENGINE_LABELS[engine]}
+            GhostStack {ENGINE_LABELS[engine]}
           </span>
         </div>
         <span style={{ fontSize: 11, color: '#888' }}>

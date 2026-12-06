@@ -32,7 +32,7 @@ export default function GhostStackSettings() {
       <div className="settings-section-intro">
         <div>
           <h2>Network intelligence</h2>
-          <p>ShieldStack automatically selects the safest available route for each connection.</p>
+          <p>GhostStack reports connection attempts. QUIC and ECH negotiation are not verified by its probes.</p>
         </div>
         <span
           style={{
@@ -109,7 +109,7 @@ export default function GhostStackSettings() {
             <ToggleRow
               id="gs-ipraw"
               label="IPRaw Engine"
-              description="ECH + QUIC direct bypass"
+              description="Verified TLS reachability probe"
               checked={settings.iprawEnabled}
               onChange={(v) => update('iprawEnabled', v)}
             />
@@ -118,6 +118,7 @@ export default function GhostStackSettings() {
                 <div className="ml-4">
                   <ToggleRow
                     id="gs-quic"
+              disabled
                     label="Prefer QUIC"
                     checked={settings.preferQuic}
                     onChange={(v) => update('preferQuic', v)}
@@ -126,6 +127,7 @@ export default function GhostStackSettings() {
                 <div className="ml-4">
                   <ToggleRow
                     id="gs-ech"
+              disabled
                     label="ECH"
                     checked={settings.echEnabled}
                     onChange={(v) => update('echEnabled', v)}
@@ -150,8 +152,9 @@ export default function GhostStackSettings() {
             />
             <ToggleRow
               id="gs-temporal"
+              disabled
               label="TemporalDNS"
-              description="Last resort — slow but unblockable"
+              description="Unavailable; not connected to the browsing transport"
               checked={settings.temporalEnabled}
               onChange={(v) => update('temporalEnabled', v)}
             />
@@ -191,7 +194,7 @@ export default function GhostStackSettings() {
           <option value="auto">Auto (Recommended)</option>
           <option value="ipraw">IPRaw Only</option>
           <option value="splitcast">SplitCast Only</option>
-          <option value="tunnel">Worker Tunnel Only</option>
+          
           <option value="direct">Direct (No Bypass)</option>
         </select>
       </StatusCard>

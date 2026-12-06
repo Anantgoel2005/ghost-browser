@@ -1,6 +1,13 @@
 import { contextBridge, ipcRenderer } from 'electron'
 
 const api = {
+  vaultSeal: (value: string): Promise<string> => ipcRenderer.invoke('vault:seal', value),
+  vaultOpen: (value: string): Promise<string> => ipcRenderer.invoke('vault:open', value),
+  onDataCleared: (callback: () => void): (() => void) => {
+    const listener = () => callback()
+    ipcRenderer.on('app:data-cleared', listener)
+    return () => ipcRenderer.removeListener('app:data-cleared', listener)
+  },
   // Tab management
   createTab: (url: string): Promise<string> => ipcRenderer.invoke('tab:create', url),
   getTabs: (): Promise<{ tabs: any[]; activeTabId: string | null }> =>

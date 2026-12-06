@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>PROTOCOL_SPEC // GHOSTSTACK::SHIELD</title>
+  <link rel="icon" href="./assets/favicon.ico" type="image/x-icon">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div class="bg-grid" aria-hidden="true"></div>
+  <div class="scanlines" aria-hidden="true"></div>
+
+  <nav class="navbar">
+    <div class="container nav-inner">
+      <a href="./index.html" class="brand">
+        <img src="./assets/icon.png" alt="GhostStack">
+        <span>GHOSTSTACK::<span class="brand-accent">SHIELD</span></span>
+      </a>
+      <div class="nav-links">
+        <a href="./index.html#modules">./MODULES</a>
+        <a href="./index.html#trace">./PACKET_TRACE</a>
+        <a href="./index.html#manifest">./MANIFEST</a>
+      </div>
+      <div class="nav-actions">
+        <a href="./index.html" class="btn btn-sm">&lt;- RETURN_CONSOLE</a>
+      </div>
+    </div>
+  </nav>
+
+  <main class="container">
+    <article class="spec-doc panel panel-bracket">
+      <div class="prompt-line">// RFC_NOTES :: EVASION_SPEC_V1.2</div>
+      <h1>SplitCast &amp; Zero-Telemetry Wire Architecture</h1>
+      <p>Protocol specification for GhostStack Shield userland DPI circumvention, RFC-8484 HTTP/2 encrypted DNS, and fail-closed Tor SOCKS5h chaining.</p>
+
+      <h2>01 // MIDDLEBOX THREAT MODEL</h2>
+      <p>Commercial and ISP DPI middleboxes rely on two passive signals to block TLS sessions:</p>
+      <ul>
+        <li><strong>Plaintext DNS (UDP/53)</strong>: Forged A/AAAA responses inject block-page IPs before TCP setup.</li>
+        <li><strong>Unfragmented TLS ClientHello SNI</strong>: Deep packet inspectors parse the first TCP frame on port 443 for TLS handshake record <code>0x16</code> and read the SNI extension.</li>
+      </ul>
+
+      <h2>02 // RFC-8484 HTTP/2 WIRE DOH</h2>
+      <p>To prevent OS DNS bootstrap leaks and omit domain names from HTTP query strings (<code>?name=...</code>), GhostStack transmits binary <code>application/dns-message</code> payloads over multiplexed HTTP/2 straight to Anycast IPs:</p>
+      <pre>POST /dns-query HTTP/2
+Host: adblock.dns.mullvad.net  (TCP target: 194.242.2.3:443)
+Content-Type: application/dns-message
+Accept: application/dns-message</pre>
+      <p>Concurrent lookups coalesce on a single in-flight promise, with a 150ms hedged race against secondary Anycast endpoints (<code>1.1.1.1</code> / <code>9.9.9.9</code>).</p>
+
+      <h2>03 // SPLITCAST TCP SEGMENTATION</h2>
+      <p>Sockets bind with <code>TCP_NODELAY=1</code> to bypass Nagle coalescing. Upon receiving initial TLS handshake byte <code>chunk[0] === 0x16</code>:</p>
+      <ul>
+        <li><strong>Segment 1</strong>: Writes 1-byte (or 2-byte) record header prefix and flushes immediately.</li>
+        <li><strong>Delta</strong>: Pauses client socket reads for <code>2ms</code> (configurable <code>0–150ms</code>) to force two distinct wire frames.</li>
+        <li><strong>Segment 2</strong>: Emits the remainder containing TLS extensions and SNI. Origin hosts reassemble TCP transparently while stateless DPI state trackers fail to extract SNI.</li>
+      </ul>
+
+      <h2>04 // FAIL-CLOSED TOR SOCKS5H</h2>
+      <p>Client-side fragmentation defeats DPI middleboxes without VPN throughput limits, while leaving client IP visible to origin endpoints. Engaging <strong>Tor SOCKS5h Mode</strong> switches egress to RFC 1928 <code>ATYP=0x03</code> domain tunneling so DNS resolves at the Tor exit node—returning <code>HTTP 503</code> fail-closed if Tor is offline.</p>
+
+      <h2>05 // ZERO TELEMETRY AUDIT</h2>
+      <ul>
+        <li>Zero outbound telemetry beacons, analytics, or external geo/IP lookups.</li>
+        <li>Zero persistent device identifiers or disk logs.</li>
+        <li>Windows HUD runs with Edge <code>--inprivate</code> inside an isolated temp directory wiped on exit.</li>
+      </ul>
+    </article>
+  </main>
+
+  <footer>
+    <div class="container footer-inner">
+      <div>GHOSTSTACK::SHIELD // MIT OPEN SOURCE // ZERO TELEMETRY</div>
+      <div class="footer-links">
+        <a href="./index.html">HOME</a>
+        <a href="./index.html#manifest">MANIFEST</a>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>

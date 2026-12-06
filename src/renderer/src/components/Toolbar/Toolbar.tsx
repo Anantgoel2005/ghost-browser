@@ -101,35 +101,34 @@ export default function Toolbar() {
 
       {/* Right actions */}
       <div className="toolbar-actions flex items-center gap-1.5">
-        {/* Mayasabha toggle */}
+        {/* Dark Room toggle */}
         <NavButton
           onClick={() => dispatch({ type: 'TOGGLE_DARK_ROOM' })}
-          title="Mayasabha (मयसभा) — Anonymous E2E Encrypted Sanctum via Tor"
+          title="Dark Room — Anonymous E2E chat via Tor"
           className={state.darkRoomOpen ? 'active' : ''}
         >
           <svg
             width="15"
             height="15"
-            viewBox="0 0 16 16"
+            viewBox="0 0 14 14"
             fill="none"
             style={{
               color: state.darkRoomOpen ? 'var(--color-accent)' : undefined
             }}
           >
             <path
-              d="M8 1.5L14 4.5V11.5L8 14.5L2 11.5V4.5L8 1.5Z"
+              d="M7 1.5L12 4.25v5.5L7 12.5 2 9.75v-5.5L7 1.5Z"
               stroke="currentColor"
-              strokeWidth="1.2"
+              strokeWidth="1.1"
               strokeLinejoin="round"
             />
+            <circle cx="7" cy="6.5" r="1.5" fill="currentColor" opacity="0.7" />
             <path
-              d="M8 4L11.5 6V10L8 12L4.5 10V6L8 4Z"
+              d="M4.5 10c0-1.38 1.12-2.5 2.5-2.5s2.5 1.12 2.5 2.5"
               stroke="currentColor"
               strokeWidth="1"
-              strokeDasharray="2 1.5"
-              opacity="0.8"
+              strokeLinecap="round"
             />
-            <circle cx="8" cy="8" r="1.5" fill="currentColor" />
           </svg>
         </NavButton>
 

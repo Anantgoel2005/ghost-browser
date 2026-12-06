@@ -11,6 +11,9 @@ const DATABASE_PATH = resolve(process.env.DARKROOM_DB_PATH || './data/darkroom.s
 const RETENTION_MS = 30 * 24 * 60 * 60 * 1000
 const MAX_PAYLOAD_CHARS = 2_800_000
 const MAX_HISTORY_BATCH = 1000
+const MAX_ROOM_BYTES = 64 * 1024 * 1024
+const MAX_TOTAL_BYTES = 512 * 1024 * 1024
+const MAX_OUTBOUND = 4 * 1024 * 1024
 
 mkdirSync(dirname(DATABASE_PATH), { recursive: true })
 const db = new DatabaseSync(DATABASE_PATH)
@@ -52,9 +55,9 @@ const historyAfter = db.prepare(`
   SELECT seq, handle, payload, created_at AS ts FROM envelopes
   WHERE room_code = ? AND seq > ? ORDER BY seq ASC LIMIT ?
 `)
-const latestCursor = db.prepare(
-  `SELECT COALESCE(MAX(seq), 0) AS cursor FROM envelopes WHERE room_code = ?`
-)
+const roomUsage = db.prepare('SELECT COALESCE(SUM(length(payload)), 0) AS bytes FROM envelopes WHERE room_code = ?')
+const totalUsage = db.prepare('SELECT COALESCE(SUM(length(payload)), 0) AS bytes FROM envelopes')
+const roomCount = db.prepare('SELECT COUNT(*) AS count FROM rooms')
 const pruneEnvelopes = db.prepare(`DELETE FROM envelopes WHERE created_at <= ?`)
 
 const rooms = new Map()
@@ -69,6 +72,7 @@ const server = createServer((request, response) => {
 const wss = new WebSocketServer({ server, maxPayload: MAX_PAYLOAD_CHARS + 4096 })
 
 function safeSend(socket, value) {
+  if (socket.bufferedAmount > MAX_OUTBOUND) { socket.close(1008, 'Slow consumer'); return }
   if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(value))
 }
 
@@ -93,21 +97,53 @@ function normalizeHandle(value) {
   return typeof value === 'string' ? value.trim().slice(0, 20) : ''
 }
 
+function sendHistory(client, since) {
+  const history = []; let bytes = 0
+  for (const row of historyAfter.iterate(client.room, since, MAX_HISTORY_BATCH)) {
+    if (history.length && bytes + row.payload.length > MAX_OUTBOUND) break
+    history.push(row); bytes += row.payload.length
+  }
+  const cursor = history.length ? Number(history[history.length - 1].seq) : since
+  const more = db.prepare('SELECT 1 FROM envelopes WHERE room_code = ? AND seq > ? LIMIT 1').get(client.room, cursor)
+  safeSend(client.socket, { type: 'history', messages: history, cursor, hasMore: !!more })
+}
+function leave(client) {
+  const previous = client.room
+  if (!previous) return
+  rooms.get(previous)?.delete(client)
+  if (!rooms.get(previous)?.size) rooms.delete(previous)
+  else broadcastParticipants(previous, client.handle + ' disconnected')
+  client.room = ''
+}
+
 wss.on('connection', (socket) => {
+  if (wss.clients.size > 64) { socket.close(1013, 'Server capacity'); return }
   const client = {
     socket,
     room: '',
     handle: '',
     messagesThisWindow: 0,
-    windowStartedAt: Date.now()
+    windowStartedAt: Date.now(),
+    lastActive: Date.now(),
+    commands: 0
   }
 
   socket.on('message', (raw) => {
+    try {
+    client.lastActive = Date.now()
+    if (Date.now() - client.windowStartedAt >= 60_000) { client.windowStartedAt = Date.now(); client.commands = 0; client.messagesThisWindow = 0 }
+    if (++client.commands > 240) { socket.close(1008, 'Rate limit'); return }
     let message
     try {
       message = JSON.parse(raw.toString())
     } catch {
       safeSend(socket, { type: 'error', msg: 'Malformed message' })
+      return
+    }
+
+    if (!message || typeof message !== 'object' || Array.isArray(message)) return
+    if (message.type === 'history' && client.room) {
+      sendHistory(client, Number.isSafeInteger(message.since) && message.since >= 0 ? message.since : 0)
       return
     }
 
@@ -122,6 +158,10 @@ wss.on('connection', (socket) => {
         safeSend(socket, { type: 'error', msg: 'Invalid room code' })
         return
       }
+      if (rooms.get(roomCode)?.size >= 32 || Number(roomCount.get().count) >= 1000) {
+        safeSend(socket, { type: 'error', msg: 'Room capacity reached' }); return
+      }
+      leave(client)
       const now = Date.now()
       client.room = roomCode
       client.handle =
@@ -136,9 +176,7 @@ wss.on('connection', (socket) => {
       })
 
       const since = Number.isSafeInteger(message.since) && message.since >= 0 ? message.since : 0
-      const history = historyAfter.all(roomCode, since, MAX_HISTORY_BATCH)
-      const { cursor } = latestCursor.get(roomCode)
-      safeSend(socket, { type: 'history', messages: history, cursor })
+      sendHistory(client, since)
       broadcastParticipants(roomCode, `${client.handle} joined`)
       return
     }
@@ -159,6 +197,10 @@ wss.on('connection', (socket) => {
       return
     }
 
+    if (Number(roomUsage.get(client.room).bytes) + message.payload.length > MAX_ROOM_BYTES ||
+        Number(totalUsage.get().bytes) + message.payload.length > MAX_TOTAL_BYTES) {
+      safeSend(socket, { type: 'error', msg: 'Storage quota reached' }); return
+    }
     const messageId = createHash('sha256').update(message.payload).digest('hex')
     touchRoom.run(client.room, now, now)
     const result = insertEnvelope.run(client.room, messageId, client.handle, message.payload, now)
@@ -172,17 +214,26 @@ wss.on('connection', (socket) => {
     }
     if (Number(result.changes) > 0) broadcast(client.room, envelope)
     else safeSend(socket, envelope)
+    } catch (err) { console.error('Message handling failed', err); safeSend(socket, { type: 'error', msg: 'Message could not be processed' }) }
   })
 
-  socket.on('close', () => {
-    if (!client.room) return
-    rooms.get(client.room)?.delete(client)
-    if (rooms.get(client.room)?.size === 0) rooms.delete(client.room)
-    else broadcastParticipants(client.room, `${client.handle} disconnected`)
-  })
+  socket.on('error', () => socket.terminate())
+  socket.on('close', () => leave(client))
 })
 
 pruneEnvelopes.run(Date.now() - RETENTION_MS)
+const heartbeatTimer = setInterval(() => {
+  for (const socket of wss.clients) {
+    socket.ping()
+  }
+}, 30_000)
+heartbeatTimer.unref()
+wss.on('connection', socket => {
+  let alive = true
+  socket.on('pong', () => { alive = true })
+  const timer = setInterval(() => { if (!alive) socket.terminate(); alive = false }, 60_000)
+  socket.on('close', () => clearInterval(timer))
+})
 const pruneTimer = setInterval(() => pruneEnvelopes.run(Date.now() - RETENTION_MS), 60 * 60 * 1000)
 pruneTimer.unref()
 
@@ -192,6 +243,11 @@ server.listen(PORT, HOST, () => {
 })
 
 function shutdown() {
+  clearInterval(pruneTimer)
+  clearInterval(heartbeatTimer)
+  for (const socket of wss.clients) socket.close(1001, 'Server stopping')
+  const deadline = setTimeout(() => { for (const socket of wss.clients) socket.terminate() }, 3000)
+  deadline.unref()
   wss.close()
   server.close(() => {
     db.close()

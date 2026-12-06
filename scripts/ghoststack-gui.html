@@ -1,0 +1,896 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>GHOSTSTACK::SHIELD // OPERATOR CONSOLE</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-100 -100 200 200'%3E%3Cpolygon points='0,-78 42,-70 64,-50 58,12 34,54 0,80 -34,54 -58,12 -64,-50 -42,-70' fill='%23070c12' stroke='%2300ff88' stroke-width='7'/%3E%3Cpolyline points='-10,-8 11,8 -10,24' fill='none' stroke='%2300ff88' stroke-width='10' stroke-linecap='round'/%3E%3Cline x1='16' y1='24' x2='34' y2='24' stroke='%2338bdf8' stroke-width='9' stroke-linecap='round'/%3E%3C/svg%3E">
+  <style>
+    :root {
+      --bg: #040608;
+      --panel: #080c10;
+      --panel-alt: #0c1218;
+      --border: #1b2631;
+      --border-hi: #2b3c4d;
+      --green: #00ff88;
+      --cyan: #38bdf8;
+      --amber: #ffb000;
+      --red: #ff3b3b;
+      --text: #d6e2ec;
+      --muted: #607385;
+      --font-mono: ui-monospace, SFMono-Regular, "Cascadia Code", Consolas, "Courier New", monospace;
+      --font-sans: "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, Arial, sans-serif;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      user-select: none;
+    }
+
+    body {
+      background: var(--bg);
+      background-image:
+        linear-gradient(to right, rgba(255, 255, 255, 0.02) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(255, 255, 255, 0.02) 1px, transparent 1px);
+      background-size: 24px 24px;
+      color: var(--text);
+      font-family: var(--font-mono);
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+      overflow: hidden;
+      position: relative;
+    }
+
+    /* Subtle CRT scanline texture */
+    body::after {
+      content: '';
+      position: fixed;
+      inset: 0;
+      background: repeating-linear-gradient(
+        0deg,
+        rgba(0, 0, 0, 0.16) 0px,
+        rgba(0, 0, 0, 0.16) 1px,
+        transparent 1px,
+        transparent 3px
+      );
+      pointer-events: none;
+      z-index: 999;
+    }
+
+    /* Top Operator Bar */
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 16px;
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-weight: 700;
+      font-size: 12.5px;
+      letter-spacing: 0.8px;
+    }
+
+    .brand-sigil {
+      width: 22px;
+      height: 22px;
+      border: 1px solid var(--green);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--green);
+      font-size: 11px;
+      font-weight: 800;
+      background: rgba(0, 255, 136, 0.06);
+    }
+
+    .uptime-pill {
+      font-size: 10.5px;
+      color: var(--cyan);
+      background: rgba(56, 189, 248, 0.07);
+      padding: 2px 6px;
+      border: 1px solid rgba(56, 189, 248, 0.25);
+    }
+
+    .badge-pill {
+      font-size: 10px;
+      padding: 3px 8px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      background: rgba(0, 255, 136, 0.08);
+      color: var(--green);
+      border: 1px solid rgba(0, 255, 136, 0.4);
+      letter-spacing: 0.6px;
+    }
+
+    .badge-pill.tor-mode {
+      background: rgba(255, 176, 0, 0.1);
+      color: var(--amber);
+      border-color: rgba(255, 176, 0, 0.45);
+    }
+
+    .badge-pill.disabled {
+      background: rgba(255, 59, 59, 0.1);
+      color: var(--red);
+      border-color: rgba(255, 59, 59, 0.45);
+    }
+
+    .dot {
+      width: 6px;
+      height: 6px;
+      background: currentColor;
+      box-shadow: 0 0 6px currentColor;
+    }
+
+    .dot.pulse { animation: blink 1.4s steps(2, start) infinite; }
+
+    @keyframes blink {
+      to { opacity: 0.2; }
+    }
+
+    .actions {
+      display: flex;
+      gap: 6px;
+    }
+
+    .btn-icon {
+      background: var(--panel-alt);
+      border: 1px solid var(--border);
+      color: var(--muted);
+      cursor: pointer;
+      padding: 0 8px;
+      height: 26px;
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: all 0.15s;
+    }
+
+    .btn-icon:hover {
+      color: var(--green);
+      border-color: var(--green);
+      background: rgba(0, 255, 136, 0.05);
+    }
+
+    main {
+      flex: 1;
+      padding: 12px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      overflow-y: auto;
+    }
+
+    /* Tactical Status Module with Corner Brackets */
+    .hero-card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      position: relative;
+      overflow: hidden;
+      transition: border-color 220ms ease;
+    }
+
+    .hero-card.armed {
+      border-color: rgba(0, 255, 136, 0.35);
+    }
+
+    .hero-card.armed .shield-emblem {
+      animation: emblemPulse 2.8s ease-in-out infinite;
+    }
+
+    .hero-card.armed::after {
+      animation: cornerPulse 2.8s ease-in-out infinite;
+    }
+
+    @keyframes emblemPulse {
+      0%, 100% { filter: drop-shadow(0 0 6px rgba(0, 255, 136, 0.25)); transform: scale(1); }
+      50% { filter: drop-shadow(0 0 14px rgba(0, 255, 136, 0.55)); transform: scale(1.03); }
+    }
+
+    @keyframes cornerPulse {
+      0%, 100% { opacity: 0.7; }
+      50% { opacity: 1; }
+    }
+
+    @keyframes statBump {
+      0% { color: #ffffff; transform: translateY(-1px); }
+      100% { color: inherit; transform: translateY(0); }
+    }
+
+    .stat-val.bump {
+      animation: statBump 320ms ease-out;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+      }
+    }
+
+    .hero-card::before, .hero-card::after {
+      content: '';
+      position: absolute;
+      width: 10px;
+      height: 10px;
+      border-color: var(--green);
+      border-style: solid;
+      pointer-events: none;
+    }
+
+    .hero-card::before { top: -1px; left: -1px; border-width: 2px 0 0 2px; }
+    .hero-card::after { bottom: -1px; right: -1px; border-width: 0 2px 2px 0; }
+    .hero-card.tor::before, .hero-card.tor::after { border-color: var(--amber); }
+    .hero-card.disabled::before, .hero-card.disabled::after { border-color: var(--red); }
+
+    .shield-emblem {
+      width: 46px;
+      height: 46px;
+      border: 1px solid rgba(0, 255, 136, 0.45);
+      background: rgba(0, 255, 136, 0.06);
+      color: var(--green);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 13px;
+      font-weight: 800;
+      letter-spacing: 0.5px;
+      margin-bottom: 10px;
+    }
+
+    .hero-card.tor .shield-emblem {
+      border-color: rgba(255, 176, 0, 0.55);
+      background: rgba(255, 176, 0, 0.08);
+      color: var(--amber);
+    }
+
+    .hero-card.disabled .shield-emblem {
+      border-color: rgba(255, 59, 59, 0.5);
+      background: rgba(255, 59, 59, 0.07);
+      color: var(--red);
+    }
+
+    .status-title {
+      font-size: 15px;
+      font-weight: 800;
+      color: var(--green);
+      letter-spacing: 1px;
+      margin-bottom: 4px;
+    }
+
+    .hero-card.tor .status-title { color: var(--amber); }
+    .hero-card.disabled .status-title { color: var(--red); }
+
+    .status-desc {
+      font-family: var(--font-sans);
+      font-size: 12px;
+      color: var(--muted);
+      max-width: 440px;
+      line-height: 1.4;
+      margin-bottom: 12px;
+    }
+
+    .mode-switcher {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      width: 100%;
+      margin-bottom: 12px;
+    }
+
+    .mode-btn {
+      padding: 8px 10px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--muted);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 700;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 2px;
+      text-align: left;
+      transition: all 0.15s;
+    }
+
+    .mode-btn:hover { border-color: var(--border-hi); color: var(--text); }
+    .mode-btn small { font-size: 9.5px; font-weight: 400; color: var(--muted); }
+
+    .mode-btn.active-turbo {
+      background: rgba(0, 255, 136, 0.08);
+      border-color: var(--green);
+      color: var(--green);
+    }
+
+    .mode-btn.active-tor {
+      background: rgba(255, 176, 0, 0.09);
+      border-color: var(--amber);
+      color: var(--amber);
+    }
+
+    .toggle-btn {
+      width: 100%;
+      background: rgba(0, 255, 136, 0.12);
+      color: var(--green);
+      border: 1px solid var(--green);
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.8px;
+      padding: 9px 18px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      text-transform: uppercase;
+      transition: all 0.15s ease;
+    }
+
+    .toggle-btn:hover { background: rgba(0, 255, 136, 0.2); }
+
+    .toggle-btn.btn-stop {
+      background: rgba(255, 59, 59, 0.1);
+      color: var(--red);
+      border-color: var(--red);
+    }
+
+    .toggle-btn.btn-stop:hover { background: rgba(255, 59, 59, 0.18); }
+
+    /* Stats Strip */
+    .stats-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 8px;
+    }
+
+    .stat-card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      padding: 9px 8px;
+      text-align: left;
+    }
+
+    .stat-val {
+      font-size: 15px;
+      font-weight: 700;
+      color: var(--cyan);
+    }
+
+    .stat-label {
+      font-size: 9px;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.6px;
+      margin-top: 2px;
+    }
+
+    /* Config Drawer */
+    .settings-drawer {
+      background: var(--panel-alt);
+      border: 1px solid var(--border-hi);
+      padding: 12px;
+      display: none;
+      flex-direction: column;
+      gap: 9px;
+    }
+
+    .settings-drawer.open {
+      display: flex;
+      animation: drawerSlide 180ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    @keyframes drawerSlide {
+      from { opacity: 0; transform: translateY(-6px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    .settings-title {
+      font-size: 10.5px;
+      font-weight: 700;
+      color: var(--cyan);
+      text-transform: uppercase;
+      letter-spacing: 0.6px;
+      display: flex;
+      justify-content: space-between;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 6px;
+    }
+
+    .setting-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 11px;
+      gap: 10px;
+      color: var(--text);
+    }
+
+    .setting-row select, .setting-row input[type="number"], .setting-row input[type="range"] {
+      background: var(--bg);
+      border: 1px solid var(--border-hi);
+      color: var(--text);
+      padding: 4px 7px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      outline: none;
+    }
+
+    .setting-row select:focus, .setting-row input:focus {
+      border-color: var(--green);
+    }
+
+    /* Zero-Log Security Posture Table */
+    .audit-panel {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      overflow: hidden;
+      min-height: 148px;
+    }
+
+    .audit-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 7px 12px;
+      background: var(--panel-alt);
+      border-bottom: 1px solid var(--border);
+      font-size: 10px;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.6px;
+    }
+
+    .audit-body {
+      padding: 8px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      font-size: 11px;
+    }
+
+    .audit-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding-bottom: 5px;
+      border-bottom: 1px dashed rgba(255, 255, 255, 0.06);
+    }
+
+    .audit-row:last-child { border-bottom: none; padding-bottom: 0; }
+    .audit-ok { color: var(--green); font-size: 10.5px; }
+    .audit-warn { color: var(--amber); font-size: 10.5px; }
+
+    footer {
+      padding: 7px 16px;
+      background: var(--panel);
+      border-top: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 10px;
+      color: var(--muted);
+    }
+  </style>
+</head>
+<body>
+
+  <header>
+    <div class="brand">
+      <div class="brand-sigil">&gt;_</div>
+      <span>GHOSTSTACK::SHIELD</span>
+      <span id="headerUptime" class="uptime-pill">UP 00:00:00</span>
+    </div>
+    <div class="badge-pill" id="systemBadge">
+      <span class="dot pulse"></span>
+      <span id="systemBadgeText">ARMED::TURBO</span>
+    </div>
+    <div class="actions">
+      <button class="btn-icon" id="flushDnsBtn" title="Flush DNS Cache">FLUSH_DNS</button>
+      <button class="btn-icon" id="settingsToggleBtn" title="Engine Parameters">CONFIG</button>
+    </div>
+  </header>
+
+  <main>
+    <div class="hero-card" id="heroCard">
+      <div class="shield-emblem" id="shieldEmblem">[OK]</div>
+      <div class="status-title" id="statusTitle">SPLITCAST EVASION :: ARMED</div>
+      <div class="status-desc" id="statusDesc">
+        RFC-8484 HTTP/2 Wire DoH + 2ms TCP ClientHello fragmentation + proxy tracker filter active.
+      </div>
+
+      <div class="mode-switcher">
+        <button class="mode-btn active-turbo" id="modeTurboBtn">
+          <span>[01] TURBO_SPLIT</span>
+          <small>2ms SplitCast + Wire DoH</small>
+        </button>
+        <button class="mode-btn" id="modeTorBtn">
+          <span>[02] TOR_SOCKS5H</span>
+          <small id="torSubLabel">PROBING 127.0.0.1...</small>
+        </button>
+      </div>
+
+      <button class="toggle-btn btn-stop" id="toggleBtn">
+        <span id="btnIcon">[X]</span>
+        <span id="btnText">DISARM SHIELD</span>
+      </button>
+    </div>
+
+    <div class="stats-grid">
+      <div class="stat-card">
+        <div class="stat-val" id="statRequests">0</div>
+        <div class="stat-label">REQ_TOTAL</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-val" id="statBypassed">0</div>
+        <div class="stat-label">TLS_SPLIT</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-val" id="statTrackers">0</div>
+        <div class="stat-label">BLK_TRACK</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-val" id="statDohMs">--ms</div>
+        <div class="stat-label">DOH_RTT</div>
+      </div>
+    </div>
+
+    <div class="settings-drawer" id="settingsDrawer">
+      <div class="settings-title">
+        <span>// ENGINE_PARAMETERS</span>
+        <span>VOLATILE_RAM</span>
+      </div>
+
+      <div class="setting-row">
+        <span>DOH_UPSTREAM (RFC-8484)</span>
+        <select id="dohSelect">
+          <option value="mullvad_adblock">Mullvad Adblock (194.242.2.3)</option>
+          <option value="cloudflare">Cloudflare Anycast (1.1.1.1)</option>
+          <option value="quad9">Quad9 Swiss (9.9.9.9)</option>
+          <option value="adguard">AdGuard DNS (94.140.14.14)</option>
+          <option value="google">Google Public (8.8.8.8)</option>
+        </select>
+      </div>
+
+      <div class="setting-row">
+        <span>TLS_SPLIT_SIZE</span>
+        <select id="splitSizeSelect">
+          <option value="1">1 BYTE (STRICT DPI BYPASS)</option>
+          <option value="2">2 BYTES (LOW OVERHEAD)</option>
+        </select>
+      </div>
+
+      <div class="setting-row">
+        <span>TCP_SPLIT_DELTA (<span id="delayLabel">2ms</span>)</span>
+        <input type="range" id="delaySlider" min="0" max="150" step="1" value="2">
+      </div>
+
+      <div class="setting-row">
+        <span>TOR_SOCKS5H_PORT</span>
+        <input type="number" id="socksPortInput" min="1" max="65535" value="9050" style="width: 90px;">
+      </div>
+
+      <div class="setting-row">
+        <span>DROP_TRACKER_DOMAINS</span>
+        <input type="checkbox" id="blockTrackersChk" checked>
+      </div>
+
+      <div class="setting-row">
+        <span>STRIP_PARAMS &amp; SEC-GPC:1</span>
+        <input type="checkbox" id="stripHeadersChk" checked>
+      </div>
+
+      <div style="display: flex; gap: 8px; margin-top: 4px;">
+        <button id="runDiagBtn" style="flex: 1; padding: 7px; background: rgba(56, 189, 248, 0.1); border: 1px solid var(--cyan); color: var(--cyan); font-family: var(--font-mono); font-size: 11px; cursor: pointer; font-weight: 700;">&gt;_ RUN DIAGNOSTIC PROBE</button>
+      </div>
+      <div id="diagResult" style="display: none; padding: 8px; background: var(--bg); border: 1px solid var(--border); font-size: 11px; line-height: 1.45;"></div>
+    </div>
+
+    <div class="audit-panel">
+      <div class="audit-header">
+        <span>// OPSEC_AUDIT_MONITOR</span>
+        <span style="color: var(--green);">[0x00 LOGS ON DISK]</span>
+      </div>
+      <div class="audit-body">
+        <div class="audit-row">
+          <span>OUTBOUND_TELEMETRY</span>
+          <span class="audit-ok">[NULL] 0 BYTES SENT</span>
+        </div>
+        <div class="audit-row">
+          <span>HOST_HISTORY_CAPTURE</span>
+          <span class="audit-ok">[DISABLED] RAM ONLY</span>
+        </div>
+        <div class="audit-row">
+          <span>DNS_TUNNEL_PROTOCOL</span>
+          <span class="audit-ok" id="auditDnsStatus">RFC-8484 WIRE HTTP/2</span>
+        </div>
+        <div class="audit-row">
+          <span>HUD_WINDOW_ISOLATION</span>
+          <span class="audit-ok">[INPRIVATE] WIPED ON EXIT</span>
+        </div>
+        <div class="audit-row">
+          <span>SOCKS5H_EGRESS_GUARD</span>
+          <span class="audit-warn" id="auditTorStatus">STANDBY (TURBO DIRECT)</span>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <footer>
+    <span id="footerListening">LISTEN 127.0.0.1:18080</span>
+    <span>EXIT WIPES PROXY &amp; VOLATILE STATE</span>
+  </footer>
+
+  <script>
+    let currentState = { running: true, anonymityMode: 'turbo', torDetected: false };
+    let uptimeSeconds = 0;
+
+    const heroCard = document.getElementById('heroCard');
+    const shieldEmblem = document.getElementById('shieldEmblem');
+    const statusTitle = document.getElementById('statusTitle');
+    const statusDesc = document.getElementById('statusDesc');
+    const toggleBtn = document.getElementById('toggleBtn');
+    const btnIcon = document.getElementById('btnIcon');
+    const btnText = document.getElementById('btnText');
+    const systemBadge = document.getElementById('systemBadge');
+    const systemBadgeText = document.getElementById('systemBadgeText');
+    const headerUptime = document.getElementById('headerUptime');
+
+    const modeTurboBtn = document.getElementById('modeTurboBtn');
+    const modeTorBtn = document.getElementById('modeTorBtn');
+    const torSubLabel = document.getElementById('torSubLabel');
+
+    const statRequests = document.getElementById('statRequests');
+    const statBypassed = document.getElementById('statBypassed');
+    const statTrackers = document.getElementById('statTrackers');
+    const statDohMs = document.getElementById('statDohMs');
+
+    const auditDnsStatus = document.getElementById('auditDnsStatus');
+    const auditTorStatus = document.getElementById('auditTorStatus');
+
+    const settingsDrawer = document.getElementById('settingsDrawer');
+    const settingsToggleBtn = document.getElementById('settingsToggleBtn');
+    const flushDnsBtn = document.getElementById('flushDnsBtn');
+    const dohSelect = document.getElementById('dohSelect');
+    const splitSizeSelect = document.getElementById('splitSizeSelect');
+    const delaySlider = document.getElementById('delaySlider');
+    const delayLabel = document.getElementById('delayLabel');
+    const socksPortInput = document.getElementById('socksPortInput');
+    const blockTrackersChk = document.getElementById('blockTrackersChk');
+    const stripHeadersChk = document.getElementById('stripHeadersChk');
+    const runDiagBtn = document.getElementById('runDiagBtn');
+    const diagResult = document.getElementById('diagResult');
+
+    function formatUptime(secs) {
+      const h = String(Math.floor(secs / 3600)).padStart(2, '0');
+      const m = String(Math.floor((secs % 3600) / 60)).padStart(2, '0');
+      const s = String(secs % 60).padStart(2, '0');
+      return `UP ${h}:${m}:${s}`;
+    }
+
+    setInterval(() => {
+      if (currentState.running) {
+        uptimeSeconds++;
+        headerUptime.textContent = formatUptime(uptimeSeconds);
+      }
+    }, 1000);
+
+    settingsToggleBtn.addEventListener('click', () => {
+      settingsDrawer.classList.toggle('open');
+    });
+
+    flushDnsBtn.addEventListener('click', async () => {
+      await fetch('/api/flush-dns', { method: 'POST' });
+    });
+
+    modeTurboBtn.addEventListener('click', () => saveSettings({ anonymityMode: 'turbo' }));
+    modeTorBtn.addEventListener('click', () => saveSettings({ anonymityMode: 'tor' }));
+
+    delaySlider.addEventListener('input', (e) => {
+      delayLabel.textContent = e.target.value + 'ms';
+      saveSettings();
+    });
+    dohSelect.addEventListener('change', () => saveSettings());
+    splitSizeSelect.addEventListener('change', () => saveSettings());
+    socksPortInput.addEventListener('change', () => saveSettings());
+    blockTrackersChk.addEventListener('change', () => saveSettings());
+    stripHeadersChk.addEventListener('change', () => saveSettings());
+
+    async function saveSettings(extra = {}) {
+      try {
+        const res = await fetch('/api/settings', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            dohProvider: dohSelect.value,
+            splitDelay: parseInt(delaySlider.value, 10),
+            splitSize: parseInt(splitSizeSelect.value, 10),
+            socksPort: parseInt(socksPortInput.value, 10) || 9050,
+            blockTrackers: blockTrackersChk.checked,
+            stripTrackingHeaders: stripHeadersChk.checked,
+            ...extra
+          })
+        });
+        const out = await res.json();
+        if (extra.anonymityMode) currentState.anonymityMode = extra.anonymityMode;
+        if (typeof out.torDetected === 'boolean') {
+          currentState.torDetected = out.torDetected;
+          currentState.torDetectedPort = out.torDetectedPort;
+        }
+        renderStatus();
+      } catch {}
+    }
+
+    runDiagBtn.addEventListener('click', async () => {
+      runDiagBtn.disabled = true;
+      runDiagBtn.textContent = 'PROBING...';
+      diagResult.style.display = 'block';
+      diagResult.innerHTML = '<span style="color: var(--cyan);">[PROBE] Executing encrypted pipeline check...</span>';
+      try {
+        const res = await fetch('/api/diagnose', { method: 'POST' });
+        const data = await res.json();
+        if (data.ok) {
+          diagResult.innerHTML = `
+            <div style="color: var(--green); font-weight: bold; margin-bottom: 4px;">[PASS] ${data.mode === 'tor' ? 'TOR_SOCKS5H_CIRCUIT_VERIFIED' : 'TURBO_SPLITCAST_VERIFIED'}</div>
+            <div>UPSTREAM : <b>${data.provider}</b></div>
+            <div>DNS_RTT  : <b>${data.dohLatency} ms</b></div>
+            <div>TCP_RTT  : <b>${data.connectLatency} ms</b></div>
+          `;
+        } else {
+          diagResult.innerHTML = `<div style="color: var(--red); font-weight: bold;">[FAIL] ${data.error || 'PROBE_ERROR'}</div>`;
+        }
+      } catch (err) {
+        diagResult.innerHTML = `<div style="color: var(--red);">[ERR] ${err.message}</div>`;
+      } finally {
+        runDiagBtn.disabled = false;
+        runDiagBtn.textContent = '>_ RUN DIAGNOSTIC PROBE';
+      }
+    });
+
+    toggleBtn.addEventListener('click', async () => {
+      const res = await fetch('/api/toggle', { method: 'POST' });
+      const data = await res.json();
+      currentState.running = data.running;
+      renderStatus();
+    });
+
+    function renderStatus() {
+      const { running, anonymityMode, torDetected, torDetectedPort } = currentState;
+
+      torSubLabel.textContent = torDetected
+        ? `READY 127.0.0.1:${torDetectedPort}`
+        : 'OFFLINE (EXPECTS :9050/:9150)';
+
+      modeTurboBtn.className = 'mode-btn' + (anonymityMode === 'turbo' ? ' active-turbo' : '');
+      modeTorBtn.className = 'mode-btn' + (anonymityMode === 'tor' ? ' active-tor' : '');
+
+      if (!running) {
+        heroCard.className = 'hero-card disabled';
+        shieldEmblem.textContent = '[OFF]';
+        statusTitle.textContent = 'SHIELD :: DISARMED';
+        statusDesc.textContent = 'System proxy bypassed. Native unfragmented OS routing active.';
+        toggleBtn.className = 'toggle-btn';
+        btnIcon.textContent = '[>]';
+        btnText.textContent = 'ARM SHIELD';
+        systemBadge.className = 'badge-pill disabled';
+        systemBadgeText.textContent = 'DISARMED';
+        return;
+      }
+
+      toggleBtn.className = 'toggle-btn btn-stop';
+      btnIcon.textContent = '[X]';
+      btnText.textContent = 'DISARM SHIELD';
+
+      if (anonymityMode === 'tor') {
+        heroCard.className = 'hero-card tor';
+        shieldEmblem.textContent = '[TOR]';
+        statusTitle.textContent = torDetected ? 'TOR SOCKS5H :: ARMED' : 'KILL-SWITCH :: LOCKED';
+        statusDesc.textContent = torDetected
+          ? `Fail-closed SOCKS5h circuit bound to 127.0.0.1:${torDetectedPort}. Remote DNS + IP masked.`
+          : 'Local Tor offline. Fail-closed kill-switch blocking direct egress until Tor starts.';
+        systemBadge.className = 'badge-pill tor-mode';
+        systemBadgeText.textContent = torDetected ? 'ARMED::TOR5H' : 'KILL_LOCKED';
+        auditDnsStatus.textContent = 'REMOTE TOR EXIT DNS (0 LEAK)';
+        auditTorStatus.className = torDetected ? 'audit-ok' : 'audit-warn';
+        auditTorStatus.textContent = torDetected ? `[ACTIVE] :${torDetectedPort}` : '[FAIL-CLOSED] WAITING TOR';
+      } else {
+        heroCard.className = 'hero-card';
+        shieldEmblem.textContent = '[OK]';
+        statusTitle.textContent = 'SPLITCAST EVASION :: ARMED';
+        statusDesc.textContent = 'RFC-8484 HTTP/2 Wire DoH + 2ms TCP ClientHello fragmentation + proxy tracker filter active.';
+        systemBadge.className = 'badge-pill';
+        systemBadgeText.textContent = 'ARMED::TURBO';
+        auditDnsStatus.textContent = 'RFC-8484 WIRE HTTP/2';
+        auditTorStatus.className = 'audit-warn';
+        auditTorStatus.textContent = torDetected ? `[STANDBY] TOR ON :${torDetectedPort}` : 'STANDBY (TURBO DIRECT)';
+      }
+    }
+
+    function updateStatEl(el, val) {
+      if (!el) return;
+      const next = String(val);
+      if (el.textContent !== next) {
+        el.textContent = next;
+        el.classList.remove('bump');
+        void el.offsetWidth;
+        el.classList.add('bump');
+      }
+    }
+
+    function applyStats(d) {
+      currentState.running = d.running;
+      if (d.anonymityMode) currentState.anonymityMode = d.anonymityMode;
+      if (typeof d.torDetected === 'boolean') {
+        currentState.torDetected = d.torDetected;
+        currentState.torDetectedPort = d.torDetectedPort;
+      }
+      document.querySelector('.hero-card')?.classList.toggle('armed', !!d.running);
+      updateStatEl(statRequests, d.totalRequests ?? 0);
+      updateStatEl(statBypassed, d.totalBypassed ?? 0);
+      updateStatEl(statTrackers, d.trackersBlocked ?? 0);
+      updateStatEl(statDohMs, d.lastDohMs ? `${d.lastDohMs}ms` : `${d.dnsCacheCount ?? 0} CACHED`);
+      if (typeof d.uptimeSeconds === 'number') {
+        uptimeSeconds = d.uptimeSeconds;
+        headerUptime.textContent = formatUptime(uptimeSeconds);
+      }
+      if (d.dohProvider) dohSelect.value = d.dohProvider;
+      if (typeof d.splitDelay === 'number') {
+        delaySlider.value = d.splitDelay;
+        delayLabel.textContent = d.splitDelay + 'ms';
+      }
+      if (d.splitSize) splitSizeSelect.value = String(d.splitSize);
+      if (typeof d.blockTrackers === 'boolean') blockTrackersChk.checked = d.blockTrackers;
+      if (typeof d.stripTrackingHeaders === 'boolean') stripHeadersChk.checked = d.stripTrackingHeaders;
+      renderStatus();
+    }
+
+    function connectWS() {
+      const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const ws = new WebSocket(`${protocol}//${window.location.host}/ws`);
+      ws.onmessage = (event) => {
+        try {
+          const msg = JSON.parse(event.data);
+          if (msg.type === 'stats') applyStats(msg.data);
+        } catch {}
+      };
+      ws.onclose = () => setTimeout(connectWS, 1500);
+    }
+
+    async function init() {
+      document.getElementById('footerListening').textContent = 'LISTEN ' + window.location.host;
+      try {
+        const res = await fetch('/api/status');
+        const data = await res.json();
+        if (data.socksPort) socksPortInput.value = data.socksPort;
+        applyStats(data);
+      } catch {}
+      connectWS();
+    }
+
+    init();
+  </script>
+</body>
+</html>

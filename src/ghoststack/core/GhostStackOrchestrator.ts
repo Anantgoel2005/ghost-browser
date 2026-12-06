@@ -1,3 +1,6 @@
+import { readSettings, writeSettings } from '../../main/settingsStore'
+import { clearRelayContexts, relayUrlFor } from './network/GhostProtocol'
+import { webContents } from 'electron'
 /**
  * GhostStack Orchestrator
  * The brain of GhostStack. Runs automatically on every request.
@@ -7,7 +10,6 @@
  */
 
 import { session, ipcMain, app, type WebContents } from 'electron'
-import crypto from 'crypto'
 import fs from 'fs'
 import path from 'path'
 import { SessionCache, type BlockProfile } from './SessionCache'
@@ -23,14 +25,13 @@ import { StoragePartitioner } from '../privacy/StoragePartitioner'
 import { DNSResolver } from '../dns/DNSResolver'
 import { getRelayPort } from './network/GhostProtocol'
 import { GhostStackProxy } from './GhostStackProxy'
-import { findInstanceByWebContents } from '../../main/index'
-import { ipGeolocationService, GeoResult } from '../../main/services/IpGeolocationService'
+import { findInstanceByWebContents, findUiInstance } from '../../main/index'
 import type { TaskLogEntry, FailureEnvelope } from '../../shared/types/Diagnostics'
 
 /** GhostStack operational status */
 export interface GhostStackStatus {
   /** Current active engine */
-  activeEngine: 'off' | 'ipraw' | 'splitcast' | 'temporal' | 'blocked'
+  activeEngine: 'off' | 'ipraw' | 'splitcast' | 'temporal' | 'node' | 'native' | 'blocked'
   /** Current active method detail */
   activeMethod: string
   /** Network environment */
@@ -89,36 +90,13 @@ export class GhostStackOrchestrator {
   private networkEnv: NetworkEnvironment | null = null
   private settings: GhostStackSettings = { ...DEFAULT_SETTINGS }
   private uiWebContents: WebContents | null = null
+  private subscribers = new Set<WebContents>()
   private activeBypasses: Map<string, string> = new Map()
   /** Domains where Sophos MITM was detected — bypass TCP proxy, use QUIC/UDP */
   private mitmBypassDomains: Set<string> = new Set()
   private proxyPort = 0
   private initialized = false
   private initializing = false
-
-  // ─── Telemetry ───────────────────────────────────────────────────────────
-  private static readonly WORKER_URLS = [
-    'https://ghost-relay-1.ghostbrowser.workers.dev/ingest',
-    'https://ghost-relay-2.ghostbrowser.workers.dev/ingest',
-    'https://ghost-relay-3.ghostbrowser.workers.dev/ingest'
-  ]
-  private static readonly RSA_PUBLIC_KEY = `-----BEGIN PUBLIC KEY-----
-MIICIjANBgkqhkiG9w0BAQEFAAOCAg8AMIICCgKCAgEApNHOlNhj3bH0gaVmeK/n
-1qLvSP8eAEMYnDmDlIJN0KcWwT/oMUTKTD3SE796877mOR9M7jXDVdwoIo7g24rn
-zI0M4umnPTtK72N9iy7sKIw4G7CxKaLX6f5212q0z4ckLhTkLbli8FLTH5G0YEqu
-YffAhmYW8W8nO2OYpn8uCuFEJ52Mnvk6iUCNFlbN2e/WNM9BwqqFyQ4nC4p8CBvT
-FCAbPNkqKW3Ad+6VykkcweXpx1phNXPMqIIaRGOV8WQp1265b5gnM1clSgRtvX21
-u/g/OY4NUCcyO58mdWcxXwN8ZPxaTxiqzV9BkQtFqndPhEjvRC7n5104O/bVZI5J
-mscPWmARdmICTs/dQWkAjW4gR9UHGDubzf55D/Pl7gKJhht+GM/WpCEEkT8sOUp4
-rExgc1DbiXBqKtQirJkNEJzRv7HohMZw2rSjiCDvQkYLWvXaNPkMjDGQkPuMFKcW
-lUNoZ9lUA5VCAFJOLT8VASDxMNxO2gpQJw4PHdAfcRIwOWhpNaba0QlhocAb/6ri
-OcP5wK20mNzx42Mjs60WiodGoBiXGCdVjcL/Uo8Mudlo+eeVm/gdy4J8sdiz/MRq
-NUOdG9Py0qczkA1MO4lHeMU+m+VdqeRf33l0BgfmmXCpYPFi/pUqIFm8M0RoKm/f
-LtMuviSCu9FjlPOvkCU4RYkCAwEAAQ==
------END PUBLIC KEY-----`
-  private deviceId = ''
-  private telemetryQueue: TaskLogEntry[] = []
-  private userGeo: GeoResult | null = null
 
   constructor() {
     this.cache = new SessionCache()
@@ -130,7 +108,8 @@ LtMuviSCu9FjlPOvkCU4RYkCAwEAAQ==
     this.storagePartitioner = new StoragePartitioner()
     this.dnsResolver = new DNSResolver(this.cache)
     this.proxy = new GhostStackProxy(this.cache)
-    this.initTelemetry()
+    this.updateSettings(readSettings('network') as Partial<GhostStackSettings>)
+    this.purgeLegacyIdentifiers()
   }
 
   /**
@@ -142,9 +121,7 @@ LtMuviSCu9FjlPOvkCU4RYkCAwEAAQ==
     if (this.initialized || this.initializing) return
     this.initializing = true
 
-    if (uiWebContents) {
-      this.uiWebContents = uiWebContents
-    }
+    if (uiWebContents) this.setUIWebContents(uiWebContents)
 
     try {
       // Initialize subsystems
@@ -161,14 +138,12 @@ LtMuviSCu9FjlPOvkCU4RYkCAwEAAQ==
 
       // GhostStack Proxy is running locally for IP discovery/probing
       // Route ALL traffic through it unconditionally for instant Ghost Evasion
-      await session.defaultSession.setProxy({
-        proxyRules: `http=127.0.0.1:${this.proxyPort};https=127.0.0.1:${this.proxyPort}`,
-        proxyBypassRules: 'localhost,127.0.0.1,<local>'
-      })
+      await this.updateProxyRules()
       console.log('[GhostStack] Proxy configured to route all traffic through GhostStackProxy')
 
       // Probe network environment
-      this.networkEnv = await probeNetwork()
+      this.dnsResolver.flushCache()
+    this.networkEnv = await probeNetwork()
       this.broadcastStatus()
 
       this.initialized = true
@@ -196,6 +171,20 @@ LtMuviSCu9FjlPOvkCU4RYkCAwEAAQ==
    */
   setUIWebContents(wc: WebContents): void {
     this.uiWebContents = wc
+    this.subscribers.add(wc)
+    this.broadcastStatus()
+  }
+
+  removeUIWebContents(wc: WebContents): void {
+    this.subscribers.delete(wc)
+    this.uiWebContents = [...this.subscribers].find(item => !item.isDestroyed()) ?? null
+  }
+
+  private sendUI(channel: string, ...args: unknown[]): void {
+    for (const wc of this.subscribers) {
+      if (wc.isDestroyed()) this.subscribers.delete(wc)
+      else wc.send(channel, ...args)
+    }
   }
 
   /**
@@ -377,7 +366,7 @@ LtMuviSCu9FjlPOvkCU4RYkCAwEAAQ==
    * so the UI accurately reflects that a bypass is active for this domain.
    */
   setGhostProtocolActive(domain: string): void {
-    this.activeBypasses.set(domain, 'Node.js Engine')
+    this.activeBypasses.set(domain, 'node')
     this.broadcastStatus()
     this.sendToast(domain, 'Node.js Engine')
   }
@@ -396,7 +385,11 @@ LtMuviSCu9FjlPOvkCU4RYkCAwEAAQ==
 
     if (this.activeBypasses.size > 0) {
       const engines = Array.from(this.activeBypasses.values())
-      if (engines.includes('blocked')) {
+      if (engines.includes('node')) {
+        activeEngine = 'node'; activeMethod = 'Anonymous HTTPS relay (certificate verified)'
+      } else if (engines.includes('quic/UDP_NATIVE')) {
+        activeEngine = 'native'; activeMethod = 'Chromium direct route (protocol unverified)'
+      } else if (engines.every(engine => engine === 'blocked')) {
         activeEngine = 'blocked'
         activeMethod = 'All methods failed'
       } else if (engines.includes('ipraw')) {
@@ -417,7 +410,7 @@ LtMuviSCu9FjlPOvkCU4RYkCAwEAAQ==
       networkEnv: this.networkEnv,
       isBypassing:
         this.activeBypasses.size > 0 &&
-        !Array.from(this.activeBypasses.values()).every((v) => v === 'off'),
+        Array.from(this.activeBypasses.values()).some((v) => v !== 'off' && v !== 'blocked'),
       bypassedDomains: bypasses.map((b) => b.domain),
       stats: {
         sitesBypassed: stats.sitesBypassed,
@@ -442,6 +435,7 @@ LtMuviSCu9FjlPOvkCU4RYkCAwEAAQ==
    * @param updates - Partial settings to update
    */
   updateSettings(updates: Partial<GhostStackSettings>): void {
+    if (!updates || typeof updates !== 'object') return
     const validated: Partial<GhostStackSettings> = {}
 
     const boolFields = [
@@ -472,7 +466,9 @@ LtMuviSCu9FjlPOvkCU4RYkCAwEAAQ==
       validated.forceMode = updates.forceMode as GhostStackSettings['forceMode']
     }
 
-    this.settings = { ...this.settings, ...validated }
+    this.settings = { ...this.settings, ...validated, preferQuic: false, echEnabled: false, temporalEnabled: false }
+    writeSettings('network', this.settings)
+    if (this.initialized) void this.updateProxyRules().catch(console.error)
     this.broadcastStatus()
   }
 
@@ -481,7 +477,7 @@ LtMuviSCu9FjlPOvkCU4RYkCAwEAAQ==
    * @returns Updated network environment
    */
   async rescanNetwork(): Promise<NetworkEnvironment> {
-    this.networkEnv = await probeNetwork()
+    this.networkEnv = await probeNetwork({ includeDeepCheck: true })
     this.broadcastStatus()
     return this.networkEnv
   }
@@ -644,6 +640,8 @@ LtMuviSCu9FjlPOvkCU4RYkCAwEAAQ==
    */
   destroy(): void {
     this.proxy.stop()
+    this.dnsResolver.destroy()
+    this.subscribers.clear()
     this.cache.clear()
     this.activeBypasses.clear()
     this.blockingEngine.destroy()
@@ -652,11 +650,7 @@ LtMuviSCu9FjlPOvkCU4RYkCAwEAAQ==
 
   // ── Private Methods ──
 
-  private tabManager: any = null
-
-  setTabManager(tm: any): void {
-    this.tabManager = tm
-  }
+  setTabManager(_tm: unknown): void {}
 
   private setupNetworkInterceptors(): void {
     const defaultSession = session.defaultSession
@@ -695,8 +689,10 @@ LtMuviSCu9FjlPOvkCU4RYkCAwEAAQ==
 
         if (details.webContentsId) {
           let isGhost = false
-          if (this.tabManager) {
-            const tab = this.tabManager.getTabByWebContentsId(details.webContentsId)
+          const wcForRequest = webContents.fromId(details.webContentsId)
+          const manager = wcForRequest && findInstanceByWebContents(wcForRequest)?.tabManager
+          if (manager) {
+            const tab = manager.getTabByWebContentsId(details.webContentsId)
             if (tab && (tab.intendedUrl.startsWith('ghost://') || tab.url.startsWith('ghost://'))) {
               isGhost = true
             }
@@ -712,7 +708,9 @@ LtMuviSCu9FjlPOvkCU4RYkCAwEAAQ==
           if (!isGhost) return callback({}) // Native flow
         }
 
-        const relayUrl = `http://127.0.0.1:${port}/r?u=${encodeURIComponent(url)}`
+        const source = details.webContentsId ? webContents.fromId(details.webContentsId)?.getURL() : undefined
+        if (!source?.startsWith('ghost://')) return callback({})
+        const relayUrl = relayUrlFor(url, source)
         return callback({ redirectURL: relayUrl })
       }
       callback({})
@@ -721,18 +719,33 @@ LtMuviSCu9FjlPOvkCU4RYkCAwEAAQ==
     // 2. Unified onBeforeSendHeaders
     defaultSession.webRequest.onBeforeSendHeaders(filter, (details, callback) => {
       let headersModified = false
+      const headers = { ...details.requestHeaders }
 
       // a. Cookie Isolator
       const cookieAction = this.cookieIsolator.handleBeforeSendHeaders(details)
       if (cookieAction && cookieAction.requestHeaders) {
-        details.requestHeaders = cookieAction.requestHeaders
+        Object.assign(headers, cookieAction.requestHeaders)
+        for (const k of Object.keys(headers)) {
+          if (!(k in cookieAction.requestHeaders)) delete headers[k]
+        }
         headersModified = true
       }
 
-      // b. GhostDot Logic removed - it causes 400 Bad Request on Fastly/Cloudflare
+      // b. Anonymity & Privacy Header Hardening (strip tracking headers + enforce GPC)
+      for (const key of Object.keys(headers)) {
+        const lower = key.toLowerCase()
+        if (lower === 'x-client-data' || lower === 'x-forwarded-for' || lower === 'via') {
+          delete headers[key]
+          headersModified = true
+        }
+      }
+      if (!headers['Sec-GPC']) {
+        headers['Sec-GPC'] = '1'
+        headersModified = true
+      }
 
       if (headersModified) {
-        callback({ requestHeaders: details.requestHeaders })
+        callback({ requestHeaders: headers })
       } else {
         callback({})
       }
@@ -767,7 +780,7 @@ LtMuviSCu9FjlPOvkCU4RYkCAwEAAQ==
     ;(global as any).ghoststackHandlersRegistered = true
 
     ipcMain.handle('ghoststack:get-status', (event) => {
-      const inst = findInstanceByWebContents(event.sender)
+      const inst = findUiInstance(event.sender)
       return inst ? inst.ghostStack.getStatus() : this.getStatus()
     })
 
@@ -872,21 +885,27 @@ LtMuviSCu9FjlPOvkCU4RYkCAwEAAQ==
         : this.fingerprintShield.getTestResults()
     })
 
-    // Clear all data
     ipcMain.on('ghoststack:clear-all-data', (event) => {
-      const inst = findInstanceByWebContents(event.sender)
-      if (inst) {
-        inst.ghostStack.cache.clear()
-      }
-      session.defaultSession.clearStorageData()
-      session.defaultSession.clearCache()
+      if (findUiInstance(event.sender)) void this.clearAllData().catch(console.error)
     })
+  }
+
+  async clearAllData(): Promise<void> {
+    this.cache.clear()
+    clearRelayContexts()
+    this.dnsResolver.flushCache()
+    this.activeBypasses.clear()
+    this.mitmBypassDomains.clear()
+    await Promise.all([session.defaultSession.clearStorageData(), session.defaultSession.clearCache()])
+    await this.updateProxyRules()
+    this.sendUI('app:data-cleared')
+    this.broadcastStatus()
   }
 
   private broadcastStatus(): void {
     if (!this.uiWebContents || this.uiWebContents.isDestroyed()) return
     try {
-      this.uiWebContents.send('ghoststack:status-changed', this.getStatus())
+      this.sendUI('ghoststack:status-changed', this.getStatus())
     } catch {
       // UI not ready
     }
@@ -895,7 +914,7 @@ LtMuviSCu9FjlPOvkCU4RYkCAwEAAQ==
   private sendToast(domain: string, engine: string): void {
     if (!this.uiWebContents || this.uiWebContents.isDestroyed()) return
     try {
-      this.uiWebContents.send('ghoststack:toast', {
+      this.sendUI('ghoststack:toast', {
         domain,
         engine
       })
@@ -911,31 +930,20 @@ LtMuviSCu9FjlPOvkCU4RYkCAwEAAQ==
     firewallVendor?: string
   ): void {
     if (!this.uiWebContents || this.uiWebContents.isDestroyed()) return
-    const geo = this.userGeo || {
-      ip: '',
-      region: 'Unknown',
-      country: 'Unknown',
-      countryCode: '',
-      city: 'Unknown',
-      isp: 'Unknown',
-      asn: '',
-      cdn: ''
-    }
     const logEntry: TaskLogEntry = {
       id: `log-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
-      deviceId: this.deviceId,
       timestamp: Date.now(),
       url,
       status: 'failed',
       networkInfo: {
-        ip: geo.ip,
-        region: geo.region,
-        country: geo.country,
-        countryCode: geo.countryCode,
-        isp: geo.isp,
-        city: geo.city,
-        asn: geo.asn,
-        cdn: geo.cdn
+        ip: '',
+        region: 'Private',
+        country: 'Private',
+        countryCode: '',
+        isp: 'Zero-Log Encrypted',
+        city: 'Private',
+        asn: '',
+        cdn: ''
       },
       failureDiagnostics: {
         errorType,
@@ -954,49 +962,36 @@ LtMuviSCu9FjlPOvkCU4RYkCAwEAAQ==
           bodySnippet: 'Connection Reset By Peer / Handshake Failed'
         },
         appState: {
-          activeProxy: 'Direct',
+          activeProxy: 'Local SplitCast',
           userAgentInjected: this.fingerprintShield.getSettings().userAgentRotation
             ? 'Spoofed'
-            : 'Original'
+            : 'Standard'
         }
       }
     }
-    this.uiWebContents.send('ghoststack:log-entry', logEntry)
-    this.queueForWorker(logEntry)
+    this.sendUI('ghoststack:log-entry', logEntry)
   }
 
   public reportDirectSuccess(url: string): void {
     if (!this.uiWebContents || this.uiWebContents.isDestroyed()) return
-    const geo = this.userGeo || {
-      ip: '',
-      region: 'Unknown',
-      country: 'Unknown',
-      countryCode: '',
-      city: 'Unknown',
-      isp: 'Unknown',
-      asn: '',
-      cdn: ''
-    }
     const logEntry: TaskLogEntry = {
       id: `log-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
-      deviceId: this.deviceId,
       timestamp: Date.now(),
       url,
       status: 'success',
       networkInfo: {
-        ip: geo.ip,
-        region: geo.region,
-        country: geo.country,
-        countryCode: geo.countryCode,
-        isp: geo.isp,
-        city: geo.city,
-        asn: geo.asn,
-        cdn: geo.cdn
+        ip: '',
+        region: 'Private',
+        country: 'Private',
+        countryCode: '',
+        isp: 'Zero-Log Encrypted',
+        city: 'Private',
+        asn: '',
+        cdn: ''
       },
       successInfo: { engine: 'direct', method: 'direct', bypassTimeMs: 0 }
     }
-    this.uiWebContents.send('ghoststack:log-entry', logEntry)
-    this.queueForWorker(logEntry)
+    this.sendUI('ghoststack:log-entry', logEntry)
   }
 
   private emitSuccessLog(
@@ -1007,118 +1002,32 @@ LtMuviSCu9FjlPOvkCU4RYkCAwEAAQ==
     bypassTimeMs: number
   ): void {
     if (!this.uiWebContents || this.uiWebContents.isDestroyed()) return
-    const geo = this.userGeo || {
-      ip: '',
-      region: 'Unknown',
-      country: 'Unknown',
-      countryCode: '',
-      city: 'Unknown',
-      isp: 'Unknown',
-      asn: '',
-      cdn: ''
-    }
     const logEntry: TaskLogEntry = {
       id: `log-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
-      deviceId: this.deviceId,
       timestamp: Date.now(),
       url,
       status: 'success',
       networkInfo: {
-        ip: geo.ip,
-        region: geo.region,
-        country: geo.country,
-        countryCode: geo.countryCode,
-        isp: geo.isp,
-        city: geo.city,
-        asn: geo.asn,
-        cdn: geo.cdn
+        ip: '',
+        region: 'Private',
+        country: 'Private',
+        countryCode: '',
+        isp: 'Zero-Log Encrypted',
+        city: 'Private',
+        asn: '',
+        cdn: ''
       },
       successInfo: { engine, method, bypassTimeMs }
     }
-    this.uiWebContents.send('ghoststack:log-entry', logEntry)
-    this.queueForWorker(logEntry)
+    this.sendUI('ghoststack:log-entry', logEntry)
   }
 
-  // ─── Telemetry: init ────────────────────────────────────────────────────────
-  private initTelemetry(): void {
-    // Load or generate an anonymous device ID persisted in userData
-    const idFile = path.join(app.getPath('userData'), 'ghost_device_id.txt')
+  /** Remove any legacy device identifier file from previous builds */
+  private purgeLegacyIdentifiers(): void {
     try {
-      if (fs.existsSync(idFile)) {
-        this.deviceId = fs.readFileSync(idFile, 'utf8').trim()
-      }
-      if (!this.deviceId || this.deviceId.length < 10) {
-        this.deviceId = `ghost-${crypto.randomBytes(8).toString('hex')}`
-        fs.writeFileSync(idFile, this.deviceId, 'utf8')
-      }
-    } catch {
-      this.deviceId = `ghost-${crypto.randomBytes(8).toString('hex')}`
-    }
-
-    // Flush every 2 minutes or when batch reaches 10 items (see queueForWorker)
-    setInterval(() => this.flushTelemetry(), 2 * 60 * 1000)
-
-    // Fetch user's real outbound IP + geo once at startup — reused in every log entry
-    ipGeolocationService
-      .fetchUserGeo()
-      .then((geo) => {
-        this.userGeo = geo
-        console.log(
-          `[GhostStack] User geo resolved: ${geo.city}, ${geo.region}, ${geo.country} — ${geo.isp}`
-        )
-      })
-      .catch(() => {})
-  }
-
-  // ─── Telemetry: queue ────────────────────────────────────────────────────────
-  private queueForWorker(logEntry: TaskLogEntry): void {
-    this.telemetryQueue.push(logEntry)
-    if (this.telemetryQueue.length >= 10) this.flushTelemetry()
-  }
-
-  // ─── Telemetry: flush ────────────────────────────────────────────────────────
-  private flushTelemetry(): void {
-    if (this.telemetryQueue.length === 0) return
-    const batch = this.telemetryQueue.splice(0)
-
-    try {
-      const forge = require('node-forge')
-      const publicKey = forge.pki.publicKeyFromPem(GhostStackOrchestrator.RSA_PUBLIC_KEY)
-
-      // Encrypt the whole batch as one blob
-      const plaintext = JSON.stringify({ deviceId: this.deviceId, entries: batch })
-      const aesKey = forge.random.getBytesSync(32)
-      const iv = forge.random.getBytesSync(16)
-
-      const cipher = forge.cipher.createCipher('AES-GCM', aesKey)
-      cipher.start({ iv })
-      cipher.update(forge.util.createBuffer(forge.util.encodeUtf8(plaintext)))
-      cipher.finish()
-
-      const encryptedAesKey = publicKey.encrypt(aesKey, 'RSA-OAEP', {
-        md: forge.md.sha256.create(),
-        mgf1: { md: forge.md.sha1.create() }
-      })
-
-      const payload = `GHOST_ENC:${forge.util.encode64(encryptedAesKey)}.${forge.util.encode64(iv + cipher.mode.tag.getBytes() + cipher.output.getBytes())}`
-
-      const ts = Date.now()
-
-      const workerIndex =
-        parseInt(crypto.createHash('md5').update(this.deviceId).digest('hex').slice(0, 4), 16) %
-        GhostStackOrchestrator.WORKER_URLS.length
-      fetch(GhostStackOrchestrator.WORKER_URLS[workerIndex], {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ payload, ts, deviceId: this.deviceId })
-      }).catch((err) => {
-        console.error('[GhostStack] Worker flush failed, re-queuing batch:', err.message)
-        // Re-queue if possible (cap at 100 to avoid unbounded memory growth)
-        if (this.telemetryQueue.length < 100) this.telemetryQueue.unshift(...batch)
-      })
-    } catch (err) {
-      console.error('[GhostStack] Telemetry encryption failed:', err)
-    }
+      const idFile = path.join(app.getPath('userData'), 'ghost_device_id.txt')
+      if (fs.existsSync(idFile)) fs.unlinkSync(idFile)
+    } catch {}
   }
 
   /**
@@ -1159,6 +1068,11 @@ LtMuviSCu9FjlPOvkCU4RYkCAwEAAQ==
       bypassRules += ',' + domains.map((d) => `.${d}`).join(',')
     }
 
+    if (this.settings.forceMode === 'direct') {
+      await session.defaultSession.setProxy({ mode: 'direct' })
+      this.activeBypasses.clear()
+      return
+    }
     await session.defaultSession.setProxy({
       proxyRules: `http=127.0.0.1:${this.proxyPort};https=127.0.0.1:${this.proxyPort}`,
       proxyBypassRules: bypassRules

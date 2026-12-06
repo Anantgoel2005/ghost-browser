@@ -8,42 +8,8 @@ export function DiagnosticsLogList() {
 
   useEffect(() => {
     const unsubscribe = window.api?.onGhoststackLogEntry?.((newLog: TaskLogEntry) => {
-      setLogs((prev) => [newLog, ...prev].slice(0, 50)) // Keep last 50
+      setLogs((prev) => [newLog, ...prev].slice(0, 50)) // Keep last 50 in volatile RAM only
     })
-
-    // Add a mocked log for demonstration if list is empty initially
-    setLogs([
-      {
-        id: 'demo-1',
-        timestamp: Date.now() - 5000,
-        url: 'https://restricted-site.com/login',
-        status: 'failed',
-        networkInfo: {
-          ip: '104.18.2.1',
-          region: 'California',
-          country: 'US',
-          isp: 'Cloudflare, Inc.'
-        },
-        failureDiagnostics: {
-          errorType: 'WAF_CAPTCHA',
-          errorMessage: 'Blocked by Cloudflare CAPTCHA Challenge',
-          timeline: { dnsMs: 12, tcpMs: 44, tlsMs: 150, httpMs: 80, failedAtStep: 'HTTP' },
-          reproductionCurl:
-            'curl -v -H "User-Agent: Mozilla/5.0" https://restricted-site.com/login',
-          tlsState: {
-            ja3Fingerprint: 'mocked-ja3-hash',
-            cipherSuiteUsed: 'TLS_AES_128_GCM_SHA256'
-          },
-          responseDump: {
-            statusCode: 403,
-            headers: { server: 'cloudflare' },
-            bodySnippet:
-              '<!DOCTYPE html><html><body><h1>Please turn on JavaScript and reload the page.</h1>...</body></html>'
-          },
-          appState: { activeProxy: 'Node.js Engine', userAgentInjected: 'Spoofed' }
-        }
-      }
-    ])
 
     return unsubscribe
   }, [])

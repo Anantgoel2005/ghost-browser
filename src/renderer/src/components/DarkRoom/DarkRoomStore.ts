@@ -50,23 +50,29 @@ function requestResult<T>(request: IDBRequest<T>): Promise<T> {
 
 export async function listRooms(): Promise<StoredRoom[]> {
   const db = await openDatabase()
-  const rooms = await requestResult(
+  const records = await requestResult(
     db.transaction('rooms', 'readonly').objectStore('rooms').getAll()
   )
   db.close()
-  return (rooms as StoredRoom[]).sort((a, b) => b.lastActiveAt - a.lastActiveAt)
+  const rooms: StoredRoom[] = []
+  for (const record of records as Array<StoredRoom & { sealed?: string }>) {
+    if (record.sealed) rooms.push(JSON.parse(await window.api.vaultOpen(record.sealed)))
+    else { await saveRoom(record); rooms.push(record) }
+  }
+  return rooms.sort((a, b) => b.lastActiveAt - a.lastActiveAt)
 }
 
 export async function saveRoom(room: StoredRoom): Promise<void> {
   const db = await openDatabase()
-  await requestResult(db.transaction('rooms', 'readwrite').objectStore('rooms').put(room))
+  const sealed = await window.api.vaultSeal(JSON.stringify(room))
+  await commit(db, 'rooms', { code: room.code, lastActiveAt: room.lastActiveAt, sealed })
   db.close()
 }
 
 export async function loadRoomMessages(roomCode: string): Promise<StoredMessage[]> {
   await pruneExpiredMessages()
   const db = await openDatabase()
-  const messages = await requestResult(
+  const records = await requestResult(
     db
       .transaction('messages', 'readonly')
       .objectStore('messages')
@@ -74,12 +80,18 @@ export async function loadRoomMessages(roomCode: string): Promise<StoredMessage[
       .getAll(roomCode)
   )
   db.close()
-  return (messages as StoredMessage[]).sort((a, b) => a.ts - b.ts)
+  const messages: StoredMessage[] = []
+  for (const record of records as Array<StoredMessage & { sealed?: string }>) {
+    if (record.sealed) messages.push(JSON.parse(await window.api.vaultOpen(record.sealed)))
+    else { await saveMessage(record); messages.push(record) }
+  }
+  return messages.sort((a, b) => a.ts - b.ts)
 }
 
 export async function saveMessage(message: StoredMessage): Promise<void> {
   const db = await openDatabase()
-  await requestResult(db.transaction('messages', 'readwrite').objectStore('messages').put(message))
+  const sealed = await window.api.vaultSeal(JSON.stringify(message))
+  await commit(db, 'messages', { id: message.roomCode + ':' + message.id, roomCode: message.roomCode, ts: message.ts, sealed })
   db.close()
 }
 
@@ -104,4 +116,14 @@ export async function pruneExpiredMessages(now = Date.now()): Promise<number> {
   })
   db.close()
   return deleted
+}
+
+function commit(db: IDBDatabase, store: string, record: unknown): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction(store, 'readwrite')
+    transaction.oncomplete = () => resolve()
+    transaction.onerror = () => reject(transaction.error)
+    transaction.onabort = () => reject(transaction.error || new Error('History write aborted'))
+    transaction.objectStore(store).put(record)
+  })
 }

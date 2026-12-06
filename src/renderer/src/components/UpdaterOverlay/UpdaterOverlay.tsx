@@ -78,7 +78,7 @@ export default function UpdaterOverlay() {
           style={{ fontSize: 13, color: 'var(--color-text-muted)', lineHeight: 1.5 }}
         >
           A mandatory security patch is available (v{updateInfo.version}). Updates are compulsory to
-          maintain access to Chakravyuh.
+          maintain access to Ghost Browser.
         </p>
 
         {/* Release Notes Box */}

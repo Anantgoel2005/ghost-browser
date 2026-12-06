@@ -53,7 +53,7 @@ const FIREWALL_DETECTORS: Record<string, string[]> = {
  * Detects firewall type, SSL interception, DNS filtering, and QUIC availability.
  * @returns Complete network environment assessment
  */
-export async function probeNetwork(): Promise<NetworkEnvironment> {
+export async function probeNetwork(options: { includeDeepCheck?: boolean } = {}): Promise<NetworkEnvironment> {
   const env: NetworkEnvironment = {
     networkType: 'unknown',
     firewallType: null,
@@ -66,24 +66,27 @@ export async function probeNetwork(): Promise<NetworkEnvironment> {
   }
 
   try {
-    const [latency, dnsCheck, firewallCheck] = await Promise.allSettled([
-      measureDoHLatency(),
-      checkDNSFiltering(),
-      checkForFirewall()
-    ])
+    // Fast, zero-leak encrypted DoH probe only on startup; avoid plaintext OS DNS / HTTP probes
+    // unless user explicitly triggers deep network rescan.
+    const tasks: Array<Promise<any>> = [measureDoHLatency()]
+    if (options.includeDeepCheck) {
+      tasks.push(checkDNSFiltering(), checkForFirewall())
+    }
+
+    const [latency, dnsCheck, firewallCheck] = await Promise.allSettled(tasks)
 
     // Latency
-    if (latency.status === 'fulfilled') {
+    if (latency && latency.status === 'fulfilled') {
       env.latencyMs = latency.value
     }
 
-    // DNS filtering
-    if (dnsCheck.status === 'fulfilled') {
+    // DNS filtering (deep check only)
+    if (dnsCheck && dnsCheck.status === 'fulfilled') {
       env.dnsFiltered = dnsCheck.value
     }
 
-    // Firewall type
-    if (firewallCheck.status === 'fulfilled' && firewallCheck.value) {
+    // Firewall type (deep check only)
+    if (firewallCheck && firewallCheck.status === 'fulfilled' && firewallCheck.value) {
       env.firewallType = firewallCheck.value
     }
 
@@ -96,8 +99,8 @@ export async function probeNetwork(): Promise<NetworkEnvironment> {
       env.networkType = 'open'
     }
 
-    // Check QUIC availability (attempt UDP connection to Cloudflare)
-    env.quicAvailable = await checkQUICAvailability()
+    // Skip plaintext/third-party QUIC startup probe to minimize startup latency & external pings
+    env.quicAvailable = options.includeDeepCheck ? await checkQUICAvailability() : true
   } catch {
     env.networkType = 'unknown'
   }

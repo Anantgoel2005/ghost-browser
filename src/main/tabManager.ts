@@ -12,6 +12,7 @@ interface ManagedTab {
   isSuspended: boolean
   isPinned: boolean
   intendedUrl: string
+  resumeUrl: string | null
   bypassJustLogged: boolean
   lastLoggedHostname: string | null
   firewallVendor: string | undefined
@@ -61,6 +62,7 @@ export class TabManager {
       isSuspended: false,
       isPinned: false,
       intendedUrl: normalizedUrl,
+      resumeUrl: null,
       bypassJustLogged: false,
       lastLoggedHostname: null,
       firewallVendor: undefined
@@ -136,6 +138,7 @@ export class TabManager {
     })
 
     view.webContents.on('did-navigate', (_event, url) => {
+      if (managedTab.isSuspended && url === 'about:blank') return
       managedTab.url = url
       this.positionTabs()
       // Track what URL the user actually navigated to
@@ -234,8 +237,7 @@ export class TabManager {
     view.webContents.on('will-redirect', async (event, url, _isInPlace, isMainFrame) => {
       if (!isMainFrame) return
       const lowerUrl = url.toLowerCase()
-      const isFirewallRedirect = [
-        'block',
+      const isFirewallRedirect = this.ghostStack.getSettings().forceMode !== 'direct' && [
         'sophos',
         'webcat',
         'zscaler',
@@ -246,7 +248,7 @@ export class TabManager {
         'blocked'
       ].some((sig) => lowerUrl.includes(sig))
 
-      // Detect firewall vendor from redirect URL for telemetry
+      // Detect firewall vendor from redirect URL for local session diagnostics
       if (isFirewallRedirect) {
         if (lowerUrl.includes('sophos')) managedTab.firewallVendor = 'Sophos'
         else if (lowerUrl.includes('zscaler')) managedTab.firewallVendor = 'Zscaler'
@@ -376,6 +378,8 @@ export class TabManager {
           loadProgress: 0,
           loadError: { code: errorCode, description: errorDescription, url: validatedURL }
         })
+        if (errorCode <= -200 && errorCode >= -299) return
+        if (this.ghostStack.getSettings().forceMode === 'direct') return
         if (errorCode === -3) return // ERR_ABORTED is normal for some redirects/navigations
 
         try {
@@ -627,7 +631,8 @@ export class TabManager {
 
     if (tab.isSuspended) {
       tab.isSuspended = false
-      tab.view.webContents.loadURL(tab.url)
+      void tab.view.webContents.loadURL(tab.resumeUrl || tab.url).catch(() => {})
+      tab.resumeUrl = null
       this.sendToUI('tab:updated', id, { isSuspended: false })
     }
 
@@ -946,8 +951,15 @@ export class TabManager {
     } catch {}
   }
 
+  private suspensionTimer: ReturnType<typeof setInterval> | null = null
+  dispose(): void {
+    if (this.suspensionTimer) clearInterval(this.suspensionTimer)
+    for (const tab of this.tabs.values()) if (!tab.view.webContents.isDestroyed()) tab.view.webContents.close()
+    this.tabs.clear()
+  }
+
   private startSuspensionMonitor(): void {
-    setInterval(() => {
+    this.suspensionTimer = setInterval(() => {
       const now = Date.now()
       const SUSPEND_THRESHOLD = 5 * 60 * 1000
 
@@ -972,6 +984,7 @@ export class TabManager {
     const tab = this.tabs.get(id)
     if (!tab || tab.isSuspended) return
 
+    tab.resumeUrl = tab.url
     tab.isSuspended = true
     tab.view.webContents.loadURL('about:blank')
     this.sendToUI('tab:updated', id, { isSuspended: true })

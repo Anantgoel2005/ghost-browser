@@ -133,7 +133,7 @@ export class IPRawEngine {
           servername: domain,
           minVersion: 'TLSv1.3',
           maxVersion: 'TLSv1.3',
-          rejectUnauthorized: false,
+          rejectUnauthorized: true,
           timeout: 5000
         }
 

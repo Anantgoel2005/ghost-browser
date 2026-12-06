@@ -1,3 +1,6 @@
+import { seal, open as openVault } from './vault'
+import { initializeProfile } from './profile'
+import { stopGhostProtocol } from '../ghoststack/core/network/GhostProtocol'
 import { app, BaseWindow, WebContentsView, ipcMain, Menu, nativeImage, session } from 'electron'
 import { initializeGhostProtocol } from '../ghoststack/core/network/GhostProtocol'
 
@@ -12,6 +15,8 @@ import { darkRoomProxy, resolveOnionAddr } from './services/DarkRoomProxy'
 import { startMcpBridge, stopMcpBridge } from './mcpBridge'
 // import { AppUpdater } from './autoUpdater'
 
+initializeProfile()
+
 // ─── GhostStack Chromium Flags ───
 // Encrypt DNS queries
 app.commandLine.appendSwitch('dns-over-https-mode', 'secure')
@@ -21,11 +26,17 @@ app.commandLine.appendSwitch(
   'enable-features',
   'EncryptedClientHello,DnsOverHttps,DnsHttpssvc,UseDnsHttpsSvcb'
 )
+// Disable Chromium telemetry, background pings, crash uploads & safe browsing phone-homes
+app.commandLine.appendSwitch('disable-background-networking')
+app.commandLine.appendSwitch('disable-breakpad')
+app.commandLine.appendSwitch('disable-domain-reliability')
+app.commandLine.appendSwitch('disable-component-update')
+app.commandLine.appendSwitch('no-pings')
 // Enable QUIC/HTTP3 — uses UDP which firewalls cannot deep-inspect
 app.commandLine.appendSwitch('enable-quic')
 app.commandLine.appendSwitch('quic-version', 'h3')
 // Allow self-signed certs ONLY for our local proxy (127.0.0.1)
-app.commandLine.appendSwitch('allow-insecure-localhost', 'true')
+// Certificate exceptions are not granted to arbitrary loopback services.
 app.commandLine.appendSwitch('force-renderer-accessibility')
 
 // --- Anti-Bot / Anti-Fingerprint ---
@@ -34,14 +45,12 @@ app.commandLine.appendSwitch('disable-blink-features', 'AutomationControlled')
 // Prevent WebRTC from bypassing the configured proxy and exposing local/public IPs.
 app.commandLine.appendSwitch('force-webrtc-ip-handling-policy', 'disable_non_proxied_udp')
 
-import { UserAgentRotator } from '../ghoststack/privacy/UserAgentRotator'
-const uaRotator = new UserAgentRotator()
-app.userAgentFallback = uaRotator.getSessionUA()
+// Keep Chromium UA and client hints consistent; never rotate to a different engine version.
 
 let mainWindow: BaseWindow | null = null
 let uiView: WebContentsView | null = null
-let ghostStack: GhostStackOrchestrator | null = null
 
+let sharedStack: GhostStackOrchestrator | null = null
 let startupTimeMs = 0
 
 // Register custom ghost:// protocol for deep DPI evasion
@@ -83,6 +92,10 @@ export function findInstanceByWebContents(sender: any): WindowInstance | null {
   return null
 }
 
+export function findUiInstance(sender: Electron.WebContents): WindowInstance | null {
+  return windowInstances.find(inst => inst.uiView.webContents === sender) ?? null
+}
+
 export function createWindow(initialUrl?: string): void {
   const isFirstWindow = windowInstances.length === 0
   const window = new BaseWindow({
@@ -111,7 +124,7 @@ export function createWindow(initialUrl?: string): void {
   window.contentView.addChildView(view)
 
   // Initialize GhostStack
-  const stack = new GhostStackOrchestrator()
+  const stack = sharedStack ??= new GhostStackOrchestrator()
   // Initialize managers
   const winMgr = new WindowManager(window)
   const tabMgr = new TabManager(window, view, winMgr, stack)
@@ -119,7 +132,6 @@ export function createWindow(initialUrl?: string): void {
   // Fallbacks for backward compatibility
   mainWindow = window
   uiView = view
-  ghostStack = stack
 
   const instance: WindowInstance = {
     mainWindow: window,
@@ -135,18 +147,18 @@ export function createWindow(initialUrl?: string): void {
     if (idx !== -1) {
       windowInstances.splice(idx, 1)
     }
-    stack.destroy()
+    tabMgr.dispose()
+    stack.removeUIWebContents(view.webContents)
+    if (!view.webContents.isDestroyed()) view.webContents.close()
 
     if (windowInstances.length > 0) {
       const remainingInst = windowInstances[windowInstances.length - 1]
       mainWindow = remainingInst.mainWindow
       uiView = remainingInst.uiView
-      ghostStack = remainingInst.ghostStack
       remainingInst.ghostStack.updateProxyRules()
     } else {
       mainWindow = null
       uiView = null
-      ghostStack = null
     }
   })
 
@@ -197,9 +209,17 @@ export function createWindow(initialUrl?: string): void {
 }
 
 function registerIpcHandlers(): void {
+  ipcMain.handle('vault:seal', (event, value: unknown) => {
+    if (!findUiInstance(event.sender)) throw new Error('Unauthorized sender')
+    return seal(value)
+  })
+  ipcMain.handle('vault:open', (event, value: unknown) => {
+    if (!findUiInstance(event.sender)) throw new Error('Unauthorized sender')
+    return openVault(value)
+  })
   // Tab management
   ipcMain.handle('tab:create', async (event, url: string) => {
-    const inst = findInstanceByWebContents(event.sender)
+    const inst = findUiInstance(event.sender)
     if (!inst) return null
     return inst.tabManager.createTab(url)
   })
@@ -450,27 +470,18 @@ function registerIpcHandlers(): void {
 
   // Performance
   ipcMain.handle('app:get-startup-metrics', () => startupTimeMs)
+  let sessionGhostId = ''
   ipcMain.handle('app:get-ghost-id', () => {
     const fs = require('fs')
     const ghostIdPath = join(app.getPath('userData'), 'ghost-id.txt')
-    if (fs.existsSync(ghostIdPath)) {
-      try {
-        return fs.readFileSync(ghostIdPath, 'utf8').trim()
-      } catch (e) {
-        console.error('Failed to read ghost-id.txt', e)
-      }
+    try { if (fs.existsSync(ghostIdPath)) fs.unlinkSync(ghostIdPath) } catch {}
+    if (!sessionGhostId) {
+      const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'
+      const genGroup = () =>
+        Array.from({ length: 4 }, () => chars[Math.floor(Math.random() * chars.length)]).join('')
+      sessionGhostId = `EPHEMERAL-${genGroup()}-${genGroup()}`
     }
-    // Generate new random Ghost ID: GHOST-XXXX-XXXX-XXXX
-    const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'
-    const genGroup = () =>
-      Array.from({ length: 4 }, () => chars[Math.floor(Math.random() * chars.length)]).join('')
-    const newId = `GHOST-${genGroup()}-${genGroup()}-${genGroup()}`
-    try {
-      fs.writeFileSync(ghostIdPath, newId, 'utf8')
-    } catch (e) {
-      console.error('Failed to write ghost-id.txt', e)
-    }
-    return newId
+    return sessionGhostId
   })
 
   // Logs
@@ -533,7 +544,8 @@ function startMemoryMonitor(view: WebContentsView): void {
       return
     }
     try {
-      const memory = await process.getProcessMemoryInfo()
+      const total = app.getAppMetrics().reduce((sum, metric) => sum + metric.memory.workingSetSize, 0)
+      const memory = { private: total }
       view.webContents.send('app:memory-metrics', memory)
     } catch {
       /* Ignore */
@@ -543,9 +555,8 @@ function startMemoryMonitor(view: WebContentsView): void {
 
 app.whenReady().then(async () => {
   app.setAccessibilitySupportEnabled(true)
-  // Initialize persistent logging FIRST — all console.log calls are now saved to disk
+  // Volatile console-only logging by default (no disk history/telemetry)
   initLogger()
-  console.log(`[Chakravyuh] Log file: ${getLogFilePath()}`)
 
   // Deny sensitive browser capabilities unless Ghost explicitly provides a
   // user-facing grant flow. Keep only ordinary fullscreen and sanitized copy.
@@ -601,27 +612,13 @@ app.whenReady().then(async () => {
     if (!mainWindow) createWindow()
   })
 
-  // Scoped SSL bypass: only trust our own local proxy, reject bad certs everywhere else
-  app.on('certificate-error', (event, _webContents, url, _error, _certificate, callback) => {
-    try {
-      const parsed = new URL(url)
-      if (parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost') {
-        // Our local GhostStack proxy / DarkRoom Tor proxy — trust it
-        event.preventDefault()
-        callback(true)
-      } else {
-        // Public internet — enforce normal TLS verification
-        callback(false)
-      }
-    } catch {
-      callback(false)
-    }
-  })
+  app.on('certificate-error', (_event, _wc, _url, _error, _certificate, callback) => callback(false))
 })
 
 app.on('window-all-closed', () => {
   // Clean up GhostStack — wipe all session data
-  ghostStack?.destroy()
+  sharedStack?.destroy()
+  sharedStack = null
   // Stop MCP bridge
   stopMcpBridge()
   // Stop Tor and DarkRoom proxy to prevent orphaned processes
@@ -632,3 +629,5 @@ app.on('window-all-closed', () => {
     app.quit()
   }
 })
+
+app.on('before-quit', () => { sharedStack?.destroy(); stopGhostProtocol() })

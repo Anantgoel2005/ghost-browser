@@ -1,10 +1,11 @@
+import { booleanUpdates } from '../../shared/security'
+import { readSettings, writeSettings } from '../../main/settingsStore'
 /**
  * GhostStack Blocking Engine
  * Network-level ad/tracker blocking via Electron session.webRequest.
  * @module BlockingEngine
  */
 
-import { BloomFilter } from './BloomFilter'
 import { URLStripper } from './URLStripper'
 
 export interface BlockingSettings {
@@ -103,7 +104,6 @@ const CRYPTO_MINERS = [
 ]
 
 export class BlockingEngine {
-  private bloomFilter: BloomFilter
 
   private settings: BlockingSettings
   private stats: BlockingStats = {
@@ -115,24 +115,24 @@ export class BlockingEngine {
   private allowlist: Set<string> = new Set()
 
   constructor() {
-    this.bloomFilter = new BloomFilter(100000, 7)
     this.settings = {
       ads: true,
       trackers: true,
       socialWidgets: true,
       cookieConsent: true,
       cryptoMiners: true,
-      malware: true,
+      malware: false,
       analytics: true,
       stripTrackingParams: true
     }
+    this.updateSettings(readSettings('blocking') as Partial<BlockingSettings>)
+    const allowed = readSettings('blocking-allowlist')
+    if (Array.isArray(allowed)) for (const domain of allowed) if (typeof domain === 'string') this.allowlist.add(domain)
   }
 
   /** Initialize the blocking engine — populate bloom filter */
   async initialize(): Promise<void> {
-    for (const domain of TRACKER_DOMAINS) this.bloomFilter.add(domain)
-    for (const d of SOCIAL_WIDGETS) this.bloomFilter.add(d)
-    for (const d of CRYPTO_MINERS) this.bloomFilter.add(d)
+    // Exact categorized built-in domain rules; no probabilistic final decisions.
   }
 
   /** Handle Electron webRequest interceptor */
@@ -142,7 +142,7 @@ export class BlockingEngine {
     try {
       let urlStr = details.url
       // Unwrap GhostProtocol local relay URLs so we can block the actual domain
-      if (urlStr.startsWith('http://127.0.0.1') && urlStr.includes('/r?u=')) {
+      if (urlStr.startsWith('http://127.0.0.1') && new URL(urlStr).pathname.startsWith('/r/')) {
         const uParams = new URL(urlStr)
         const innerUrl = uParams.searchParams.get('u')
         if (innerUrl) {
@@ -170,7 +170,9 @@ export class BlockingEngine {
       // 3. Ad & Tracker Domain Block
       if (this.shouldBlock(domain)) {
         console.log(`[BlockingEngine] Blocked domain: ${domain} (url: ${urlStr})`)
-        this.stats.adsBlocked++
+        const analytics = /analytics|hotjar|mixpanel|segment|amplitude|fullstory|newrelic|sentry/.test(domain)
+        if (analytics) this.stats.trackersBlocked++
+        else this.stats.adsBlocked++
         this.stats.bandwidthSavedBytes += 15000 // avg ad size estimate
         return { cancel: true }
       }
@@ -180,15 +182,15 @@ export class BlockingEngine {
 
   /** Check if a domain should be blocked */
   private shouldBlock(domain: string): boolean {
-    if (!this.settings.ads && !this.settings.trackers) return false
-    if (this.bloomFilter.has(domain)) return true
-    // Check parent domains
-    const parts = domain.split('.')
-    for (let i = 1; i < parts.length - 1; i++) {
-      const parent = parts.slice(i).join('.')
-      if (this.bloomFilter.has(parent)) return true
-    }
-    return false
+    const matches = (rules: string[]) => rules.some(rule => domain === rule || domain.endsWith('.' + rule))
+    if (this.settings.socialWidgets && matches(SOCIAL_WIDGETS.filter(rule => !rule.includes('/')))) return true
+    if (this.settings.cryptoMiners && matches(CRYPTO_MINERS)) return true
+    const consent = ['cookiebot.com', 'onetrust.com', 'trustarc.com', 'consensu.org']
+    if (this.settings.cookieConsent && matches(consent)) return true
+    const analytics = TRACKER_DOMAINS.filter(rule => /analytics|hotjar|mixpanel|segment|amplitude|fullstory|newrelic|sentry/.test(rule))
+    if (this.settings.analytics && matches(analytics)) return true
+    const excluded = new Set([...SOCIAL_WIDGETS, ...CRYPTO_MINERS, ...consent, ...analytics])
+    return (this.settings.ads || this.settings.trackers) && matches(TRACKER_DOMAINS.filter(rule => !excluded.has(rule)))
   }
 
   getStats(): BlockingStats {
@@ -198,13 +200,16 @@ export class BlockingEngine {
     return { ...this.settings }
   }
   updateSettings(s: Partial<BlockingSettings>): void {
-    this.settings = { ...this.settings, ...s }
+    this.settings = { ...this.settings, ...booleanUpdates(this.settings, s), malware: false }
+    writeSettings('blocking', this.settings)
   }
   addToAllowlist(d: string): void {
-    this.allowlist.add(d)
+    this.allowlist.add(new URL('https://' + d).hostname)
+    writeSettings('blocking-allowlist', [...this.allowlist])
   }
   removeFromAllowlist(d: string): void {
     this.allowlist.delete(d)
+    writeSettings('blocking-allowlist', [...this.allowlist])
   }
   getAllowlist(): string[] {
     return Array.from(this.allowlist)

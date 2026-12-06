@@ -57,7 +57,7 @@ export class ECHHandler {
             servername: options.cdnHostname,
             minVersion: 'TLSv1.3',
             maxVersion: 'TLSv1.3',
-            rejectUnauthorized: false,
+            rejectUnauthorized: true,
             timeout: 5000,
             // Signal to use ECH-capable connection
             ALPNProtocols: ['h2', 'http/1.1']
@@ -80,7 +80,7 @@ export class ECHHandler {
 
                 socket.destroy()
                 resolve({
-                  success: true,
+                  success: false,
                   protocol: negotiatedProtocol
                 })
               } else {

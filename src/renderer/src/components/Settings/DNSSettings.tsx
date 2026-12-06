@@ -36,16 +36,15 @@ export default function DNSSettings() {
       <div className="settings-section-intro">
         <div>
           <h2>Resolution control</h2>
-          <p>Resolve domains through encrypted providers and verify that queries stay private.</p>
+          <p>Resolve domains through encrypted providers and check encrypted-provider reachability.</p>
         </div>
       </div>
       <StatusCard id="gs-dns-chain" title="Resolution Priority">
         {[
-          '1. Session Cache',
-          '2. Cloudflare DoH',
-          '3. Google DoH',
-          '4. NextDNS DoH',
-          '5. TemporalDNS'
+          '1. TTL cache',
+          '2. Selected encrypted provider',
+          '3. Fallback encrypted providers',
+          '4. DNS-over-TLS when enabled'
         ].map((step, i) => (
           <div key={i} className="flex items-center gap-2 py-1">
             <span style={{ fontSize: 11, color: '#6366f1', fontWeight: 700, width: 18 }}>
@@ -100,7 +99,7 @@ export default function DNSSettings() {
       <StatusCard id="gs-dns-tools" title="Tools">
         <ToggleRow
           id="gs-dnssec"
-          label="DNSSEC validation"
+          label="Request provider DNSSEC validation"
           checked={settings.dnssecValidation}
           onChange={(v) => update('dnssecValidation', v)}
         />
@@ -146,7 +145,7 @@ export default function DNSSettings() {
               color: leakResult.leakDetected ? '#ef4444' : '#4ade80'
             }}
           >
-            {leakResult.details}
+            {leakResult.details || 'Provider reachability checks completed. This does not certify the absence of DNS leaks.'}
           </div>
         )}
       </StatusCard>

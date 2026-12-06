@@ -90,16 +90,6 @@ class TorService {
     fs.mkdirSync(dataDir, { recursive: true })
 
     const pidFile = path.join(dataDir, 'tor.pid')
-    try {
-      if (fs.existsSync(pidFile)) {
-        const oldPid = parseInt(fs.readFileSync(pidFile, 'utf8').trim(), 10)
-        if (oldPid > 0) {
-          process.kill(oldPid, 9) // forcefully kill orphaned tor process
-        }
-      }
-    } catch (e) {
-      // process might already be dead, or we don't have permissions
-    }
 
     const torrc = [
       `SocksPort 127.0.0.1:${this._socksPort}`,
@@ -188,7 +178,7 @@ class TorService {
   private _setStatus(s: TorStatus, pct?: number) {
     this._status = s
     this.listeners.forEach((l) => l(s, pct))
-    this.uiWc?.send('darkroom:tor-status', { status: s, progress: pct ?? null })
+    if (this.uiWc && !this.uiWc.isDestroyed()) this.uiWc.send('darkroom:tor-status', { status: s, progress: pct ?? null })
   }
 
   onStatus(cb: (s: TorStatus, pct?: number) => void): () => void {

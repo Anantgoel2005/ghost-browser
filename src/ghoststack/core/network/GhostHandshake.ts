@@ -3,6 +3,7 @@ import * as net from 'net'
 import * as https from 'https'
 import { Duplex } from 'stream'
 import { queryDoH } from '../../dns/DoHClient'
+import { isPublicAddress } from '../../../shared/security'
 
 /**
  * FragmentedSocket
@@ -108,7 +109,7 @@ async function rawDoHResolve(domain: string, timeout = 4000): Promise<string | n
   for (const server of servers) {
     try {
       const ip = await new Promise<string | null>((resolve) => {
-        const timer = setTimeout(() => resolve(null), timeout)
+        const timer = setTimeout(() => { req.destroy(); resolve(null) }, timeout)
 
         const req = https.request(
           {
@@ -120,7 +121,7 @@ async function rawDoHResolve(domain: string, timeout = 4000): Promise<string | n
               Accept: 'application/dns-json',
               Host: server.host
             },
-            rejectUnauthorized: false,
+            rejectUnauthorized: true,
             // Connect by IP — no DNS lookup needed
             servername: net.isIP(server.host) ? undefined : server.host
           },
@@ -194,11 +195,11 @@ export class GhostHandshake {
     name: string
     suppressSNI?: boolean
   }> = [
-    { splitPos: 1, gapMs: 50, name: '1B+50ms' },
-    { splitPos: 5, gapMs: 100, name: '5B+100ms' },
-    { splitPos: 3, gapMs: 30, name: '3B+30ms' },
+    { splitPos: 1, gapMs: 2, name: '1B+2ms' },
+    { splitPos: 5, gapMs: 15, name: '5B+15ms' },
+    { splitPos: 3, gapMs: 10, name: '3B+10ms' },
     // Last resort: send no SNI at all — defeats keyword-based DPI that matches on domain name in
-    // the ClientHello (e.g. "porn-cdn", "xxx"). Server routes via HTTP Host header instead.
+    // the ClientHello. Server routes via HTTP Host header instead.
     { splitPos: 9999, gapMs: 0, name: 'no-SNI', suppressSNI: true }
   ]
 
@@ -229,8 +230,9 @@ export class GhostHandshake {
     console.log(`[GhostStack/Handshake] Initiating bypass for ${targetDomain}:${port}`)
 
     // If the target is already an IP address, skip DNS resolution entirely
-    if (/^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(targetDomain)) {
-      return this.tryStrategies(targetDomain, port, targetDomain)
+    const address = targetDomain.replace(/^\[|\]$/g, '')
+    if (net.isIP(address)) {
+      return this.tryStrategies(address, port, address)
     }
 
     // Check IP cache first
@@ -302,6 +304,7 @@ export class GhostHandshake {
     port: number,
     sniDomain: string
   ): Promise<tls.TLSSocket> {
+    if (!isPublicAddress(connectHost)) throw new Error('Private destination rejected')
     let lastError: Error | null = null
     for (const strategy of this.STRATEGIES) {
       try {
@@ -358,7 +361,8 @@ export class GhostHandshake {
           {
             socket: wrapper as any,
             servername: suppressSNI || net.isIP(sni) ? undefined : sni,
-            rejectUnauthorized: false,
+            rejectUnauthorized: true,
+            checkServerIdentity: (_hostname, certificate) => tls.checkServerIdentity(sni, certificate),
             ALPNProtocols: ['http/1.1']
           },
           () => {
@@ -369,6 +373,8 @@ export class GhostHandshake {
         )
 
         tlsSocket.on('error', (err) => {
+          tlsSocket.destroy()
+          wrapper.destroy()
           reject(err)
         })
 

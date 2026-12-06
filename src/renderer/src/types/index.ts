@@ -188,6 +188,9 @@ export type BrowserAction =
   | { type: 'CLEAR_HISTORY' }
 
 export interface GhostAPI {
+  vaultSeal: (value: string) => Promise<string>
+  vaultOpen: (value: string) => Promise<string>
+  onDataCleared: (callback: () => void) => () => void
   createTab: (url: string) => Promise<string>
   getTabs: () => Promise<{ tabs: Tab[]; activeTabId: string | null }>
   getTabPreview: (id: string) => Promise<string | null>

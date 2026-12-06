@@ -4,7 +4,7 @@ import StatusCard from '../GhostStack/StatusCard'
 import ToggleRow from '../GhostStack/ToggleRow'
 import { useBrowser } from '../../context/BrowserContext'
 
-const LEVELS = ['standard', 'strict', 'maximum', 'custom'] as const
+const LEVELS = ['standard'] as const
 
 export default function PrivacySettings() {
   const { dispatch } = useBrowser()
@@ -68,60 +68,80 @@ export default function PrivacySettings() {
         <div className="flex flex-col gap-0.5">
           <ToggleRow
             id="gs-canvas"
+            disabled
+            description="Unavailable pending page-world validation"
             label="Canvas spoofing"
             checked={settings.canvasSpoofing}
             onChange={(v) => update('canvasSpoofing', v)}
           />
           <ToggleRow
             id="gs-webgl"
+            disabled
+            description="Unavailable pending page-world validation"
             label="WebGL spoofing"
             checked={settings.webglSpoofing}
             onChange={(v) => update('webglSpoofing', v)}
           />
           <ToggleRow
             id="gs-audio"
+            disabled
+            description="Unavailable pending page-world validation"
             label="Audio spoofing"
             checked={settings.audioSpoofing}
             onChange={(v) => update('audioSpoofing', v)}
           />
           <ToggleRow
             id="gs-font"
+            disabled
+            description="Unavailable pending page-world validation"
             label="Font spoofing"
             checked={settings.fontSpoofing}
             onChange={(v) => update('fontSpoofing', v)}
           />
           <ToggleRow
             id="gs-screen"
+            disabled
+            description="Unavailable pending page-world validation"
             label="Screen resolution spoofing"
             checked={settings.screenSpoofing}
             onChange={(v) => update('screenSpoofing', v)}
           />
           <ToggleRow
             id="gs-ua"
+            disabled
+            description="Unavailable pending page-world validation"
             label="User agent rotation"
             checked={settings.userAgentRotation}
             onChange={(v) => update('userAgentRotation', v)}
           />
           <ToggleRow
             id="gs-webrtc"
+            disabled
+            description="Enforced by Chromium"
             label="WebRTC IP leak prevention"
             checked={settings.webrtcProtection}
             onChange={(v) => update('webrtcProtection', v)}
           />
           <ToggleRow
             id="gs-battery"
+            disabled
+            description="Unavailable pending page-world validation"
             label="Battery API spoofing"
             checked={settings.batterySpoofing}
             onChange={(v) => update('batterySpoofing', v)}
           />
           <ToggleRow
             id="gs-hw"
+            disabled
+            description="Unavailable pending page-world validation"
             label="Hardware concurrency spoofing"
             checked={settings.hardwareSpoofing}
             onChange={(v) => update('hardwareSpoofing', v)}
           />
           <ToggleRow
             id="gs-tz"
+            disabled
+            description="Unavailable pending page-world validation"
             label="Timezone spoofing"
             checked={settings.timezoneSpoofing}
             onChange={(v) => update('timezoneSpoofing', v)}
@@ -142,29 +162,29 @@ export default function PrivacySettings() {
           cursor: 'pointer'
         }}
       >
-        Test My Fingerprint
+        Show Protection Availability
       </button>
 
       {testResult && (
         <StatusCard
           id="gs-fp-result"
-          title="Fingerprint Test"
-          accent={testResult.uniquenessScore < 30 ? '#4ade80' : '#eab308'}
+          title="Protection Availability"
+          accent={false ? '#4ade80' : '#eab308'}
         >
           <p
             style={{
               fontSize: 24,
               fontWeight: 700,
-              color: testResult.uniquenessScore < 30 ? '#4ade80' : '#eab308'
+              color: false ? '#4ade80' : '#eab308'
             }}
           >
-            {testResult.uniquenessScore}%
+            Not measured
           </p>
           <p style={{ fontSize: 12, color: '#888', marginBottom: 8 }}>
-            Uniqueness Score (lower = better)
+            Availability checklist; uniqueness is not measured
           </p>
           <p style={{ fontSize: 12, color: '#4ade80' }}>
-            Protected: {testResult.protectedAPIs.join(', ')}
+            Enforced policy: {testResult.protectedAPIs.join(', ')}
           </p>
           {testResult.exposedAPIs.length > 0 && (
             <p style={{ fontSize: 12, color: '#ef4444', marginTop: 4 }}>
@@ -185,8 +205,8 @@ export default function PrivacySettings() {
         />
         <ToggleRow
           id="gs-partition"
-          label="Storage partitioning"
-          description="Always active for isolated tabs"
+          label="Origin isolation"
+          description="Chromium origin isolation; tabs share a browser profile"
           checked={true}
           onChange={() => {}}
           disabled
@@ -194,8 +214,8 @@ export default function PrivacySettings() {
         <ToggleRow
           id="gs-autoclear"
           label="Auto-clear on close"
-          description="Managed by the current privacy profile"
-          checked={true}
+          description="Use Clear All Data to erase this profile"
+          checked={false}
           onChange={() => {}}
           disabled
         />

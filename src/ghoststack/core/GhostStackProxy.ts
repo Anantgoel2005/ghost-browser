@@ -1,3 +1,4 @@
+import { isPublicAddress, publicHttpsUrl } from '../../shared/security'
 /**
  * GhostStack Local Proxy
  * An in-memory HTTP CONNECT proxy that lives inside the Electron process.
@@ -32,6 +33,7 @@ export interface ProxyStatus {
 export class GhostStackProxy {
   private server: http.Server | null = null
   private port = 0
+  private sockets = new Set<net.Socket>()
   private activeTunnels = 0
   private totalTunneled = 0
   private cache: SessionCache
@@ -94,6 +96,8 @@ export class GhostStackProxy {
         res.end('GhostStack proxy only supports CONNECT tunnels')
       })
 
+      this.server.on('connection', socket => this.trackSocket(socket))
+
       // Handle CONNECT method — this is where the magic happens
       this.server.on('connect', (req, clientSocket, head) => {
         this.handleConnect(req, clientSocket as net.Socket, head)
@@ -131,9 +135,11 @@ export class GhostStackProxy {
     clientSocket: net.Socket,
     head: Buffer
   ): Promise<void> {
-    const [host, portStr] = (req.url || '').split(':')
-    const port = parseInt(portStr, 10) || 443
-    const domain = host
+    let destination: URL
+    try { destination = publicHttpsUrl('https://' + req.url) }
+    catch { clientSocket.end('HTTP/1.1 403 Forbidden\r\n\r\n'); return }
+    const domain = destination.hostname.replace(/^\[|\]$/g, '')
+    const port = Number(destination.port || 443)
 
     if (!domain) {
       clientSocket.end('HTTP/1.1 400 Bad Request\r\n\r\n')
@@ -163,24 +169,23 @@ export class GhostStackProxy {
       let targetIP: string | null = null
 
       const cachedIP = this.cache.getIP(domain)
-      if (cachedIP) {
+      if (net.isIP(domain)) {
+        targetIP = domain
+      } else if (cachedIP) {
         targetIP = cachedIP.ip
       } else if (this.resolveIP) {
         targetIP = await this.resolveIP(domain)
       }
 
       // If we have a real IP, connect to it directly (bypassing DNS hijack)
-      const connectTo = targetIP || domain
+      if (!targetIP || !isPublicAddress(targetIP)) {
+        clientSocket.end('HTTP/1.1 502 Bad Gateway\r\n\r\n'); return
+      }
+      const connectTo = targetIP
 
       // Check if we have a port override (alternative port that bypasses the firewall)
       const overridePort = this.portOverrides.get(domain)
       const connectPort = overridePort || port
-
-      if (targetIP) {
-        console.log(
-          `[GhostStack Proxy] ${domain} -> direct IP ${targetIP}:${connectPort}${overridePort ? ' (ALT PORT)' : ''}`
-        )
-      }
 
       // Check if we should use the Worker Tunnel bypass
 
@@ -220,9 +225,11 @@ export class GhostStackProxy {
       // }
 
       // Default logic: Open TCP connection to the real server
+      clientSocket.setNoDelay(true)
       const serverSocket = net.connect(connectPort, connectTo, () => {
         // CRITICAL: Disable Nagle's algorithm so each write() = separate TCP segment
         serverSocket.setNoDelay(true)
+        serverSocket.setTimeout(0)
 
         // Tell Chromium the tunnel is open
         clientSocket.write('HTTP/1.1 200 Connection Established\r\n\r\n')
@@ -235,16 +242,18 @@ export class GhostStackProxy {
           serverSocket.write(head)
         }
 
-        // Always apply 1-byte TLS split — fragments the ClientHello SNI on every connection
-        // so DPI never sees the full SNI field regardless of whether the domain is known-blocked.
+        // Always apply fast 1-byte TLS split (2ms micro-gap with TCP_NODELAY) —
+        // fragments ClientHello SNI across TCP segments without 50ms per-connection stall.
         let isFirstChunk = true
         clientSocket.on('data', (chunk) => {
           if (isFirstChunk && chunk.length > 1 && chunk[0] === 0x16) {
             isFirstChunk = false
+            clientSocket.pause()
             serverSocket.write(chunk.subarray(0, 1))
             setTimeout(() => {
               if (!serverSocket.destroyed) serverSocket.write(chunk.subarray(1))
-            }, 50)
+              clientSocket.resume()
+            }, 2)
           } else {
             if (!serverSocket.destroyed) serverSocket.write(chunk)
           }
@@ -252,7 +261,10 @@ export class GhostStackProxy {
 
         serverSocket.pipe(clientSocket)
 
+        let cleaned = false
         const cleanup = () => {
+          if (cleaned) return
+          cleaned = true
           this.activeTunnels = Math.max(0, this.activeTunnels - 1)
           clientSocket.destroy()
           serverSocket.destroy()
@@ -264,6 +276,7 @@ export class GhostStackProxy {
         serverSocket.on('end', cleanup)
       })
 
+      this.trackSocket(serverSocket)
       serverSocket.on('error', (err) => {
         console.error(`[GhostStack Proxy] Connect to ${connectTo}:${port} failed:`, err.message)
         clientSocket.end('HTTP/1.1 502 Bad Gateway\r\n\r\n')
@@ -424,7 +437,14 @@ export class GhostStackProxy {
     return this.portOverrides.has(domain)
   }
 
+  private trackSocket(socket: net.Socket): void {
+    this.sockets.add(socket)
+    socket.once('close', () => this.sockets.delete(socket))
+  }
+
   stop(): void {
+    for (const socket of this.sockets) socket.destroy()
+    this.sockets.clear()
     if (this.server) {
       this.server.close()
       this.server = null

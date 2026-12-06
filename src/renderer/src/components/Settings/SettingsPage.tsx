@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useBrowser } from '../../context/BrowserContext'
 import type { SettingsTab } from '../../types'
 import { trapFocus } from '../../utils/focusTrap'
-import ChakravyuhEmblem from '../common/ChakravyuhEmblem'
 import BlockingSettings from './BlockingSettings'
 import DNSSettings from './DNSSettings'
 import GhostStackSettings from './GhostStackSettings'
@@ -20,7 +19,7 @@ type SettingsDestination = {
 const destinations: SettingsDestination[] = [
   {
     id: 'ghoststack',
-    label: 'ShieldStack',
+    label: 'GhostStack',
     description: 'Network engines & routing',
     icon: '⌁',
     keywords: 'network bypass ipraw quic ech splitcast temporal diagnostics latency manual override'
@@ -109,14 +108,11 @@ export default function SettingsPage() {
     >
       <div className="settings-dialog">
         <aside className="settings-sidebar">
-          <div className="settings-brand flex items-center gap-3">
-            <ChakravyuhEmblem size={30} />
+          <div className="settings-brand">
+            <div className="settings-brand-mark">G</div>
             <div>
-              <h2 id="settings-title" style={{ color: '#f8fafc' }}>
-                <span style={{ color: '#f5b942' }}>Chakra</span>
-                <span style={{ color: '#38bdf8' }}>vyuh</span> Settings
-              </h2>
-              <span style={{ color: '#64748b' }}>CONTROL MATRIX</span>
+              <h2 id="settings-title">Ghost Settings</h2>
+              <span>CONTROL MATRIX</span>
             </div>
           </div>
           <label className="settings-search-wrap">
@@ -168,7 +164,7 @@ export default function SettingsPage() {
             <span>
               <i /> PROTECTION ACTIVE
             </span>
-            <small>Chakravyuh v1.1.0</small>
+            <small>Ghost Browser 1.1.0</small>
           </div>
         </aside>
 

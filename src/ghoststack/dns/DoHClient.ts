@@ -9,6 +9,8 @@ import { net } from 'electron'
 
 export interface DoHResponse {
   Status: number
+  AD?: boolean
+  Authority?: Array<{ TTL: number }>
   Answer?: Array<{
     name: string
     type: number
@@ -16,6 +18,8 @@ export interface DoHResponse {
     data: string
   }>
 }
+
+export type DoHRecords = ResolvedRecord[] & { rcode?: number; negativeTTL?: number }
 
 export interface ResolvedRecord {
   ip: string
@@ -50,14 +54,19 @@ export async function queryDoH(
   domain: string,
   provider: DoHProvider,
   timeout = 5000,
-  recordType: 'A' | 'AAAA' = 'A'
-): Promise<ResolvedRecord[]> {
-  const baseUrl = DOH_PROVIDERS[provider]
-  const url = `${baseUrl}?name=${encodeURIComponent(domain)}&type=${recordType}`
+  recordType: 'A' | 'AAAA' = 'A',
+  options: { customUrl?: string | null; dnssecValidation?: boolean } = {}
+): Promise<DoHRecords> {
+  const baseUrl = options.customUrl || DOH_PROVIDERS[provider]
+  const query = new URL(baseUrl)
+  query.searchParams.set('name', domain)
+  query.searchParams.set('type', recordType)
+  query.searchParams.set('cd', options.dnssecValidation === false ? 'true' : 'false')
+  const url = query.href
   const expectedType = recordType === 'A' ? 1 : 28
 
   return new Promise((resolve) => {
-    const results: ResolvedRecord[] = []
+    const results: DoHRecords = []
 
     try {
       const request = net.request({
@@ -83,6 +92,8 @@ export async function queryDoH(
           clearTimeout(timer)
           try {
             const json: DoHResponse = JSON.parse(body)
+            results.rcode = json.Status
+            results.negativeTTL = Math.min(...(json.Authority || []).map(a => a.TTL), 300)
             if (json.Status === 0 && json.Answer) {
               for (const answer of json.Answer) {
                 // Type 1 = A record (IPv4), Type 28 = AAAA record (IPv6)
