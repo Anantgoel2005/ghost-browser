@@ -2,6 +2,7 @@ import { registerPlugin } from '@capacitor/core';
 
 export interface GhostShieldStatus {
   active: boolean;
+  proxyPort?: number;
   error?: string;
 }
 

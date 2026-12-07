@@ -107,6 +107,9 @@ export default function GhostShieldDashboard() {
         setActive(res?.active ?? false);
         if (res?.active) {
           addLog('[OK] ARMED: DEVICE EGRESS ROUTED THROUGH SPLITCAST');
+          if (res.proxyPort) {
+            addLog(`[NET] IOS PROXY ENDPOINT: 127.0.0.1:${res.proxyPort}`);
+          }
           addLog(`[FRAG] ${splitSize}B CLIENT_HELLO SPLIT @ ${delayMs}ms`);
           addLog(`[DNS] ENCRYPTED UPSTREAM: ${dohProvider.toUpperCase()}:443`);
           triggerHaptic([30, 40, 80]);
