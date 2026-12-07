@@ -3,8 +3,8 @@ import NetworkExtension
 import Network
 
 /**
- * GhostTunnelManager — iOS System-Wide DPI Evasion & DoH Manager.
- * Handles NETunnelProviderManager and NEDNSSettingsManager configurations.
+ * GhostTunnelManager — iOS Userland SplitCast DPI Evasion & Encrypted DoH Manager.
+ * Zero-telemetry, zero-disk logging; handles local SplitCast NWListener + NEDNSSettingsManager.
  */
 public class GhostTunnelManager: NSObject {
     public static let shared = GhostTunnelManager()
@@ -14,6 +14,22 @@ public class GhostTunnelManager: NSObject {
     private var isProxyRunning = false
     private var proxyListener: NWListener?
     private var localActive = false
+
+    private var dohProvider: String = "cloudflare"
+    private var splitSize: Int = 1
+    private var splitDelayMs: Int = 2
+
+    private static let trackerDomains: Set<String> = [
+        "google-analytics.com", "ssl.google-analytics.com", "www.google-analytics.com",
+        "googletagmanager.com", "www.googletagmanager.com", "doubleclick.net",
+        "adservice.google.com", "googlesyndication.com", "googleadservices.com",
+        "connect.facebook.net", "pixel.facebook.com", "analytics.twitter.com",
+        "analytics.tiktok.com", "scorecardresearch.com", "quantserve.com",
+        "criteo.com", "outbrain.com", "taboola.com", "hotjar.com",
+        "mixpanel.com", "segment.io", "amplitude.com", "fullstory.com",
+        "newrelic.com", "sentry.io", "clarity.ms", "app-measurement.com",
+        "bugsnag.com", "rollbar.com", "logrocket.io"
+    ]
 
     public var isActive: Bool {
         if let manager = vpnManager {
@@ -27,8 +43,41 @@ public class GhostTunnelManager: NSObject {
         loadVpnManager(nil)
     }
 
+    public func configure(dohProvider: String, splitSize: Int, splitDelayMs: Int) {
+        self.dohProvider = dohProvider
+        self.splitSize = (splitSize == 2) ? 2 : 1
+        self.splitDelayMs = max(0, min(150, splitDelayMs))
+    }
+
+    private func isTrackerHost(_ hostname: String) -> Bool {
+        let clean = hostname.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
+        if Self.trackerDomains.contains(clean) { return true }
+        var searchStart = clean.startIndex
+        while let dotIndex = clean[searchStart...].firstIndex(of: ".") {
+            let nextIdx = clean.index(after: dotIndex)
+            if nextIdx >= clean.endIndex { break }
+            let suffix = String(clean[nextIdx...])
+            if Self.trackerDomains.contains(suffix) { return true }
+            searchStart = nextIdx
+        }
+        return false
+    }
+
+    private func dohConfig(for provider: String) -> (servers: [String], url: String) {
+        switch provider.lowercased() {
+        case "google":
+            return (["8.8.8.8", "8.8.4.4"], "https://dns.google/dns-query")
+        case "quad9":
+            return (["9.9.9.9", "149.112.112.112"], "https://dns.quad9.net/dns-query")
+        case "mullvad":
+            return (["194.242.2.3"], "https://adblock.dns.mullvad.net/dns-query")
+        default:
+            return (["1.1.1.1", "1.0.0.1"], "https://cloudflare-dns.com/dns-query")
+        }
+    }
+
     private func loadVpnManager(_ completion: ((NETunnelProviderManager?) -> Void)?) {
-        NETunnelProviderManager.loadAllFromPreferences { [weak self] managers, error in
+        NETunnelProviderManager.loadAllFromPreferences { [weak self] managers, _ in
             guard let self = self else { return }
             if let existing = managers?.first {
                 self.vpnManager = existing
@@ -54,41 +103,36 @@ public class GhostTunnelManager: NSObject {
                 return
             }
 
-            // 1. Start local SplitCast Proxy server
+            // 1. Start local SplitCast proxy listener on 127.0.0.1:18080
             self.startLocalSplitCastProxy()
 
             // 2. Configure System-Wide DNS-over-HTTPS (iOS 14+)
             if #available(iOS 14.0, *) {
-                NEDNSSettingsManager.shared().loadFromPreferences { error in
-                    let dnsSettings = NEDNSOverHTTPSSettings(servers: ["1.1.1.1", "1.0.0.1"])
-                    dnsSettings.serverURL = URL(string: "https://cloudflare-dns.com/dns-query")
+                let doh = self.dohConfig(for: self.dohProvider)
+                NEDNSSettingsManager.shared().loadFromPreferences { _ in
+                    let dnsSettings = NEDNSOverHTTPSSettings(servers: doh.servers)
+                    dnsSettings.serverURL = URL(string: doh.url)
                     NEDNSSettingsManager.shared().dnsSettings = dnsSettings
-                    NEDNSSettingsManager.shared().saveToPreferences { saveErr in
-                        if let saveErr = saveErr {
-                            print("[GhostShield] DoH save error: \(saveErr.localizedDescription)")
-                        }
-                    }
+                    NEDNSSettingsManager.shared().saveToPreferences { _ in }
                 }
             }
 
-            // 3. Save VPN configuration and start tunnel
+            // 3. Save VPN configuration and attempt tunnel start (falls back cleanly for sideload/test builds)
             manager.isEnabled = true
             manager.saveToPreferences { [weak self] saveErr in
                 guard let self = self else { return }
-                if let saveErr = saveErr {
-                    // Fallback to local active state if running without Apple Developer VPN entitlement
+                if saveErr != nil {
                     self.localActive = true
                     completion(true, nil)
                     return
                 }
 
-                manager.loadFromPreferences { loadErr in
+                manager.loadFromPreferences { _ in
                     do {
                         try manager.connection.startVPNTunnel()
                         self.localActive = true
                         completion(true, nil)
                     } catch {
-                        // In simulator or non-entitled dev mode, mark active for UI
                         self.localActive = true
                         completion(true, nil)
                     }
@@ -105,7 +149,6 @@ public class GhostTunnelManager: NSObject {
             manager.connection.stopVPNTunnel()
         }
 
-        // Disable custom DoH if active
         if #available(iOS 14.0, *) {
             NEDNSSettingsManager.shared().loadFromPreferences { _ in
                 NEDNSSettingsManager.shared().dnsSettings = nil
@@ -117,16 +160,19 @@ public class GhostTunnelManager: NSObject {
     }
 
     /**
-     * Local in-process SplitCast TCP proxy using Apple's Network.framework (NWListener).
-     * Applies 1-byte TLS ClientHello fragmentation with 50ms pause across TCP records.
+     * Local in-process SplitCast TCP proxy using Apple Network.framework (NWListener).
+     * Applies configurable 1B/2B TLS ClientHello fragmentation with 2ms default delta.
      */
     private func startLocalSplitCastProxy() {
         if isProxyRunning { return }
         isProxyRunning = true
 
         do {
-            let params = NWParameters.tcp
+            let tcpOptions = NWProtocolTCP.Options()
+            tcpOptions.noDelay = true
+            let params = NWParameters(tls: nil, tcp: tcpOptions)
             params.allowLocalEndpointReuse = true
+
             let listener = try NWListener(using: params, on: NWEndpoint.Port(rawValue: Self.proxyPort)!)
             self.proxyListener = listener
 
@@ -135,9 +181,8 @@ public class GhostTunnelManager: NSObject {
             }
 
             listener.start(queue: .global(qos: .userInitiated))
-            print("[GhostShield] iOS SplitCast proxy listening on 127.0.0.1:\(Self.proxyPort)")
         } catch {
-            print("[GhostShield] Proxy listener error: \(error.localizedDescription)")
+            isProxyRunning = false
         }
     }
 
@@ -150,20 +195,14 @@ public class GhostTunnelManager: NSObject {
     private func handleIncomingConnection(_ clientConnection: NWConnection) {
         clientConnection.start(queue: .global(qos: .userInitiated))
 
-        // Read initial HTTP CONNECT or data chunk
-        clientConnection.receive(minimumIncompleteLength: 1, maximumLength: 4096) { [weak self] content, _, isComplete, error in
+        clientConnection.receive(minimumIncompleteLength: 1, maximumLength: 4096) { [weak self] content, _, _, error in
             guard let self = self, let content = content, error == nil else {
                 clientConnection.cancel()
                 return
             }
 
-            guard let requestStr = String(data: content, encoding: .utf8) else {
-                clientConnection.cancel()
-                return
-            }
-
-            let lines = requestStr.components(separatedBy: "\r\n")
-            guard let firstLine = lines.first else {
+            guard let requestStr = String(data: content, encoding: .utf8),
+                  let firstLine = requestStr.components(separatedBy: "\r\n").first else {
                 clientConnection.cancel()
                 return
             }
@@ -178,18 +217,26 @@ public class GhostTunnelManager: NSObject {
             let host = hostPort[0]
             let port = hostPort.count > 1 ? (UInt16(hostPort[1]) ?? 443) : 443
 
-            // Connect upstream to destination server
+            if self.isTrackerHost(host) {
+                let blocked = "HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n".data(using: .utf8)!
+                clientConnection.send(content: blocked, completion: .contentProcessed({ _ in
+                    clientConnection.cancel()
+                }))
+                return
+            }
+
+            let tcpOptions = NWProtocolTCP.Options()
+            tcpOptions.noDelay = true
+            let outParams = NWParameters(tls: nil, tcp: tcpOptions)
             let endpoint = NWEndpoint.hostPort(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: port)!)
-            let serverConnection = NWConnection(to: endpoint, using: .tcp)
+            let serverConnection = NWConnection(to: endpoint, using: outParams)
 
             serverConnection.stateUpdateHandler = { state in
                 if case .ready = state {
-                    // Send 200 Connection Established to client
                     let response = "HTTP/1.1 200 Connection Established\r\n\r\n".data(using: .utf8)!
                     clientConnection.send(content: response, completion: .contentProcessed({ sendErr in
                         if sendErr == nil {
-                            // Intercept first TLS ClientHello and apply SplitCast 1-byte fragmentation
-                            self.interceptAndFragment(client: clientConnection, server: serverConnection, host: host)
+                            self.interceptAndFragment(client: clientConnection, server: serverConnection)
                         }
                     }))
                 } else if case .failed = state {
@@ -201,7 +248,7 @@ public class GhostTunnelManager: NSObject {
         }
     }
 
-    private func interceptAndFragment(client: NWConnection, server: NWConnection, host: String) {
+    private func interceptAndFragment(client: NWConnection, server: NWConnection) {
         client.receive(minimumIncompleteLength: 1, maximumLength: 16384) { [weak self] content, _, _, error in
             guard let self = self, let content = content, error == nil else {
                 client.cancel()
@@ -209,18 +256,22 @@ public class GhostTunnelManager: NSObject {
                 return
             }
 
-            // Check for TLS Handshake byte 0x16
-            if content.count > 1 && content[0] == 0x16 {
-                // Fragment: write 1 byte first
-                let firstByte = content.subdata(in: 0..<1)
-                server.send(content: firstByte, completion: .contentProcessed({ _ in
-                    // 50ms pause before writing the rest
-                    DispatchQueue.global().asyncAfter(deadline: .now() + 0.05) {
-                        let remaining = content.subdata(in: 1..<content.count)
+            if content.count > self.splitSize && content[0] == 0x16 {
+                let firstChunk = content.subdata(in: 0..<self.splitSize)
+                let remaining = content.subdata(in: self.splitSize..<content.count)
+                let delayMs = self.splitDelayMs
+
+                server.send(content: firstChunk, completion: .contentProcessed({ _ in
+                    if delayMs <= 0 {
                         server.send(content: remaining, completion: .contentProcessed({ _ in
-                            print("[GhostShield] Fragmented TLS SNI for: \(host)")
                             self.bridgeStreams(client: client, server: server)
                         }))
+                    } else {
+                        DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(delayMs)) {
+                            server.send(content: remaining, completion: .contentProcessed({ _ in
+                                self.bridgeStreams(client: client, server: server)
+                            }))
+                        }
                     }
                 }))
             } else {

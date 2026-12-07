@@ -3,7 +3,7 @@ import Capacitor
 
 /**
  * GhostShieldPlugin — Capacitor Bridge for GhostStack Shield on iOS.
- * Interacts with NETunnelProviderManager and NEDNSSettingsManager for system-wide protection.
+ * Configures local SplitCast proxy + NEDNSSettingsManager / NETunnelProviderManager.
  */
 @objc(GhostShieldPlugin)
 public class GhostShieldPlugin: CAPPlugin, CAPBridgedPlugin {
@@ -16,23 +16,41 @@ public class GhostShieldPlugin: CAPPlugin, CAPBridgedPlugin {
     ]
 
     @objc func startShield(_ call: CAPPluginCall) {
+        let dohProvider = call.getString("dohProvider") ?? "cloudflare"
+        let splitSize = call.getInt("splitSize") ?? 1
+        let splitDelay = call.getInt("splitDelay") ?? 2
+
+        GhostTunnelManager.shared.configure(
+            dohProvider: dohProvider,
+            splitSize: splitSize,
+            splitDelayMs: splitDelay
+        )
+
         GhostTunnelManager.shared.startShield { success, error in
             if success {
-                call.resolve(["active": true])
+                call.resolve([
+                    "active": true,
+                    "proxyPort": Int(GhostTunnelManager.proxyPort)
+                ])
             } else {
-                call.resolve(["active": false, "error": error ?? "VPN_START_FAILED"])
+                call.resolve([
+                    "active": false,
+                    "error": error ?? "VPN_START_FAILED"
+                ])
             }
         }
     }
 
     @objc func stopShield(_ call: CAPPluginCall) {
-        GhostTunnelManager.shared.stopShield { success, error in
+        GhostTunnelManager.shared.stopShield { _, _ in
             call.resolve(["active": false])
         }
     }
 
     @objc func getStatus(_ call: CAPPluginCall) {
-        let active = GhostTunnelManager.shared.isActive
-        call.resolve(["active": active])
+        call.resolve([
+            "active": GhostTunnelManager.shared.isActive,
+            "proxyPort": Int(GhostTunnelManager.proxyPort)
+        ])
     }
 }

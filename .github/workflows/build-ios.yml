@@ -1,4 +1,4 @@
-name: Build iOS IPA (GhostStack Shield)
+name: Build iOS Test IPA (GhostStack Shield)
 
 on:
   workflow_dispatch:
@@ -7,7 +7,7 @@ on:
 
 jobs:
   build-ios:
-    runs-on: macos-14
+    runs-on: macos-latest
 
     steps:
       - name: Checkout Code
@@ -16,20 +16,20 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: 'npm'
           cache-dependency-path: 'Android/package-lock.json'
 
       - name: Install Dependencies & Build Web Assets
+        working-directory: Android
         run: |
-          cd Android
-          npm ci || npm install
+          npm ci
           npm run build
           npx cap sync ios
 
-      - name: Build Xcode Archive (Unsigned IPA)
+      - name: Build Unsigned Release Archive (Device Test IPA)
+        working-directory: Android/ios/App
         run: |
-          cd Android/ios/App
           xcodebuild clean archive \
             -project App.xcodeproj \
             -scheme App \
@@ -40,16 +40,16 @@ jobs:
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGNING_ALLOWED=NO
 
-      - name: Package Payload into IPA
+      - name: Package Unsigned Payload into IPA
         run: |
           mkdir -p "$RUNNER_TEMP/Payload"
           cp -r "$RUNNER_TEMP/GhostStackShield.xcarchive/Products/Applications/App.app" "$RUNNER_TEMP/Payload/"
           cd "$RUNNER_TEMP"
-          zip -qr "$GITHUB_WORKSPACE/GhostStack-Shield.ipa" Payload
+          zip -qr "$GITHUB_WORKSPACE/GhostStack-Shield-iOS-Test.ipa" Payload
 
-      - name: Upload IPA Artifact
+      - name: Upload iOS Test IPA Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: GhostStack-Shield-iOS-IPA
-          path: GhostStack-Shield.ipa
+          name: GhostStack-Shield-iOS-Test-IPA
+          path: GhostStack-Shield-iOS-Test.ipa
           retention-days: 14

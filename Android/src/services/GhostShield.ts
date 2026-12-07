@@ -5,8 +5,14 @@ export interface GhostShieldStatus {
   error?: string;
 }
 
+export interface GhostShieldStartOptions {
+  dohProvider?: string;
+  splitDelay?: number;
+  splitSize?: number;
+}
+
 export interface GhostShieldPluginInterface {
-  startShield(): Promise<GhostShieldStatus>;
+  startShield(options?: GhostShieldStartOptions): Promise<GhostShieldStatus>;
   stopShield(): Promise<GhostShieldStatus>;
   getStatus(): Promise<GhostShieldStatus>;
 }

@@ -99,7 +99,11 @@ export default function GhostShieldDashboard() {
         triggerHaptic(30);
       } else {
         addLog('[CMD] BINDING 127.0.0.1:18080 & REQUESTING VPN...');
-        const res = await GhostShield.startShield();
+        const res = await GhostShield.startShield({
+          dohProvider,
+          splitDelay: delayMs,
+          splitSize
+        });
         setActive(res?.active ?? false);
         if (res?.active) {
           addLog('[OK] ARMED: DEVICE EGRESS ROUTED THROUGH SPLITCAST');
